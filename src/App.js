@@ -1,5 +1,8 @@
 import React from 'react';
 import App from '@controleonline/ui-layout/src/react/App';
-import ThemeToolsProvider from './components/theme-editor/ThemeToolsProvider';
 
-export default function LocalApp(){return <ThemeToolsProvider><App /></ThemeToolsProvider>;}
+// app-ia renders the shared ui-layout shell; the app-community theme editor
+// (Manager experience) is not part of this fork (api-community#562).
+export default function LocalApp() {
+  return <App />;
+}

@@ -1,1 +1,1 @@
-https://github.com/ControleOnline/app-community/wiki
+https://github.com/ControleOnline/app-ia/wiki

@@ -39,31 +39,27 @@ describe('resolveAppDomain', () => {
     );
   });
 
-  it('keeps production web and Android deploys on app-specific domains', () => {
+  it('publishes one app-ia web product per environment from repository variables', () => {
     const workflowPath = path.resolve(__dirname, '../../../.github/workflows/deploy.yml');
     const workflow = fs.readFileSync(workflowPath, 'utf8');
 
-    // app_type is resolved from people_domain.app_type at runtime — workflows only publish domain.
-    expect(workflow).toContain('"ftp_product":"manager","app_domain":"https://manager.controleonline.com"');
-    expect(workflow).toContain('"ftp_product":"shop","app_domain":"https://shop.controleonline.com"');
-    expect(workflow).toContain('"ftp_product":"admin","app_domain":"https://admin.controleonline.com"');
-    expect(workflow).toContain('"ftp_product":"admin","app_domain":"https://staging.controleonline.com"');
+    // app-ia has a single APP_TYPE (IA); the workflow only publishes the domain.
+    expect(workflow).toContain('\\"ftp_product\\":\\"ia\\",\\"app_domain\\":\\"$DOMAIN\\"');
     expect(workflow).not.toMatch(/WEB_MATRIX=.*"app_type":/);
-    expect(workflow).toContain('app_domain: https://crm.controleonline.com');
-    expect(workflow).toContain('app_domain: https://pos.controleonline.com');
     expect(workflow).toContain('domain: ${{ matrix.app_domain }}');
     expect(workflow).toContain('manager_app: ${{ needs.configure.outputs.manager_domain }}');
   });
 
-  it('routes the dev frontend to the d API and the wss.d WebSocket endpoint', () => {
+  it('routes every environment to the api-ia endpoints configured by DevOps', () => {
     const workflowPath = path.resolve(__dirname, '../../../.github/workflows/deploy.yml');
     const workflow = fs.readFileSync(workflowPath, 'utf8');
 
-    expect(workflow).toContain('API=https://d.controleonline.com');
-    expect(workflow).toContain('SOCK=wss://wss.d.controleonline.com');
-    expect(workflow).toContain('SOCK=wss://wss.s.controleonline.com');
-    expect(workflow).not.toContain('SOCK=wss://d.controleonline.com');
-    expect(workflow).not.toContain('API=https://dd.controleonline.com');
-    expect(workflow).not.toContain('SOCK=wss://dd.controleonline.com');
+    for (const env of ['DEV', 'STAGING', 'PROD']) {
+      expect(workflow).toContain(`IA_${env}_API_ENTRYPOINT: \${{ vars.IA_${env}_API_ENTRYPOINT }}`);
+      expect(workflow).toContain(`IA_${env}_SOCKET: \${{ vars.IA_${env}_SOCKET }}`);
+    }
+    // No app-community backend is hardcoded any more.
+    expect(workflow).not.toContain('API=https://d.controleonline.com');
+    expect(workflow).not.toContain('API=https://api.controleonline.com');
   });
 });

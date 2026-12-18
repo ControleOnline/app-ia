@@ -9,7 +9,7 @@ function buildHealth(env = process.env, pkg = require("../package.json"), now = 
     status: "ok",
     version: String(pkg.version),
     timestamp: now.toISOString(),
-    service: "app-community-web",
+    service: "app-ia-web",
     commit: env.GITHUB_SHA || "unknown",
     domain: env.HEALTH_DOMAIN || null,
     built_at: now.toISOString(),

@@ -1,66 +1,33 @@
-# App Controle Online
+[![Scrutinizer Code Quality](https://scrutinizer-ci.com/g/controleonline/app-ia/badges/quality-score.png?b=master)](https://scrutinizer-ci.com/g/controleonline/app-ia/?branch=master)
 
-[![Scrutinizer Code Quality](https://scrutinizer-ci.com/g/controleonline/app-community/badges/quality-score.png?b=master)](https://scrutinizer-ci.com/g/controleonline/manager-platform-community/?branch=master)
+# App IA - Controle Online
 
-<a href="https://github.com/ControleOnline/app-community" target="_blank">
-  <img src="https://www.cielo.com.br/assets_cielo/cielo_store/features/mobile/cielo-lio.png" />
-</a>
+Frontend (Expo / React Native Web) do orquestrador de agentes de IA da Controle Online.
+É um fork do [app-community](https://github.com/ControleOnline/app-community) que instala
+só os módulos de plataforma usados pelos agentes e conversa com a
+[api-ia](https://github.com/ControleOnline/api-ia) (épico api-community#561, app: api-community#562).
 
+## Escopo
 
-### Install
-[Instalacao e setup](https://github.com/ControleOnline/app-community/wiki/Instalacao)
+- Módulos instalados: ui-login, ui-users, ui-layout, ui-common, ui-default e ui-report.
+- Dependências só de store: ui-people (empresa/domínio/menus) e ui-translate (bootstrap de traduções).
+- APP_TYPE único: `IA` (sem troca de aplicação).
+- Telas: login, home com o menu vindo da API (`menus-people`), usuários, fluxogramas e relatórios.
+- Fora deste fork: orders, products, shop, crm, logistic, financial, manager e os demais `ui-*`.
+  Imports residuais dos pacotes publicados para esses módulos caem em stubs de
+  `src/compat/missing-modules` (ver o README da pasta).
 
-### Run Android
+## Comandos
+
 ```bash
-npx expo run:android
+npm install --legacy-peer-deps --ignore-scripts
+npm run web            # app:prepare + expo start --web
+npm run export:web     # app:prepare + expo export --platform web
+npm test
 ```
 
-### Build Android
-```bash
-cd android
-./gradlew bundleRelease --init-script ../signing.gradle
-```
+`config/env.local.js` é gerado a partir de `config/env.local.sample` (API da api-ia, socket e domínio).
 
-### Browser smoke tests
-```bash
-npm run test:browser:install
-npm run test:browser
-```
+## Documentação
 
-The browser suite exports the web app per **domain / operational mode** (aligned with `people_domain.app_type`), serves each export with a tiny static server, and runs the grouped Playwright smoke tests from `src/tests/browser/<app_type>/`.
-
-To run a single group:
-```bash
-npm run test:browser:manager
-npm run test:browser:delivery
-npm run test:browser:pos
-```
-
-
-
-### Comercial Contacts
-
-<a href="https://www.controleonline.com/" target="_blank">
-  <img src="https://www.controleonline.com/wp-content/uploads/2018/09/logo_cc_sembranco.svg" />
-</a>
-
-
-
-### Contact for Developers
-
-<a href="https://chat.whatsapp.com/EjMN2VQ8jnf2J02FYtzitq" target="_blank">
-  <img src="https://static.whatsapp.net/rsrc.php/yZ/r/JvsnINJ2CZv.svg" />
-</a>
-
-### Top contributors
-
-<a href="https://github.com/ControleOnline/app-community/graphs/contributors" target="_blank">
-  <img src="https://contrib.rocks/image?repo=ControleOnline/app-community" />
-</a>
-
-## Links obrigatorios
-
-- [Documentacao para clientes](http://ajuda.controleonline.com/)
-- [Site institucional](http://controleonline.com/)
-- [Wiki tecnica](https://github.com/ControleOnline/app-community/wiki)
-
+[Wiki do app-ia](https://github.com/ControleOnline/app-ia/wiki)
