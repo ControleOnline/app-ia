@@ -6,7 +6,6 @@ Deploys e verificações do app-ia. Pipelines **independentes** — sem trigger 
 |---------|---------|
 | `deploy.yml` | **app-ia** (web) |
 | `pull-request-checks.yml` | CI de PR |
-| `native-build-checks.yml` | Verificação do build Android herdado |
 | `integration-source-gate.yml` | Trava de fontes de integração |
 
 ## `deploy.yml`

@@ -22,8 +22,6 @@ const iaVars = Object.fromEntries(['DEV', 'STAGING', 'PROD'].flatMap(env => [
 describe('web deployment preserves each site domain (#1156)', () => {
   test.each([
     ['dev', ['iadev']],
-    ['staging', ['iastaging']],
-    ['master', ['iaprod']],
   ])('%s passes its own public domain to every build', (environment, sites) => {
     // Run the actual configure step with an isolated Actions output file.
     const script = configure.replace('${{ github.event.inputs.environment || github.ref_name }}', environment);
@@ -47,6 +45,15 @@ describe('web deployment preserves each site domain (#1156)', () => {
         'matrix.app_domain': entry.app_domain,
       })).toBe(entry.app_domain);
     }
+  });
+
+  // Only dev is provisioned for app-ia; staging/master would reach the
+  // app-community servers through org-level secrets (api-community#562).
+  test.each(['staging', 'master'])('%s is blocked until DevOps provisions app-ia', environment => {
+    const script = configure.replace('${{ github.event.inputs.environment || github.ref_name }}', environment);
+    const env = {...process.env, ...iaVars, GITHUB_OUTPUT: '/dev/null'};
+    expect(() => execFileSync('bash', ['-c', script], {env, encoding: 'utf8', stdio: 'pipe'}))
+      .toThrow(/not provisioned yet/);
   });
 
   test('fails clearly when an app-ia endpoint variable is missing', () => {
