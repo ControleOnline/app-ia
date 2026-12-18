@@ -2,7 +2,7 @@ const path = require('node:path');
 const moduleRoot = path.resolve(process.env.CONTROLEONLINE_MODULES_ROOT || path.join(__dirname, 'node_modules/@controleonline'));
 module.exports = {
   rootDir: __dirname,
-  roots: ['ui-orders', 'ui-products', 'ui-default'].map(name => path.join(moduleRoot, name)),
+  roots: ['ui-default'].map(name => path.join(moduleRoot, name)),
   testEnvironment: 'node',
   modulePaths: [path.join(__dirname, 'node_modules')],
   transform: {
@@ -15,7 +15,10 @@ module.exports = {
   moduleNameMapper: {
     ...Object.fromEntries(Object.entries(require('./scripts/lib/theme-original-modules.cjs')).map(([name,parts])=>['^'+name+'$',moduleRoot+'/'+parts.join('/')])),
     '^@expo/vector-icons$': require.resolve('@expo/vector-icons', {paths: [path.dirname(require.resolve('expo/package.json'))]}),
-    '^@controleonline/(ui-orders|ui-products|ui-default)/(.*)$': `${moduleRoot}/$1/$2`,
+    '^@controleonline/(ui-default)/(.*)$': `${moduleRoot}/$1/$2`,
+    // app-ia ships without these packages; keep the same stubs Metro uses.
+    '^@controleonline/(ui-(?:crm|orders|manager|shop|logistic))/(.*)$': '<rootDir>/src/compat/missing-modules/$1/$2',
+    '^@controleonline/ui-common/src/react/components/AppTypeSwitcher$': '<rootDir>/src/compat/NoAppTypeSwitcher.js',
     '^@controleonline/../../src/(.*)$': '<rootDir>/src/$1',
     '^@controleonline/(.*)$': '<rootDir>/node_modules/@controleonline/$1',
     '^@appType$': '<rootDir>/src/appType.js',

@@ -1,53 +1,46 @@
-# CI/CD (app-community)
+# CI/CD (app-ia)
 
-Deploys e verificações do app-community. Pipelines **independentes** — sem trigger cruzado.
+Deploys e verificações do app-ia. Pipelines **independentes** — sem trigger cruzado.
 
 | Arquivo | Produto |
 |---------|---------|
-| `deploy.yml` | **Controle Online** |
+| `deploy.yml` | **app-ia** (web) |
 | `pull-request-checks.yml` | CI de PR |
+| `native-build-checks.yml` | Verificação do build Android herdado |
+| `integration-source-gate.yml` | Trava de fontes de integração |
 
-## `deploy.yml` (Controle Online)
+## `deploy.yml`
 
 ```
 1 · Configure (dev | staging | master)
-2 · Web: MANAGER + SHOP + ADMIN (FTP de cada produto)
-3 · Android AAB+APK (só master) → GitHub Releases + Play
-4 · LG webOS (só master) → GitHub Releases
+2 · Web: um produto `ia` (APP_TYPE IA), um domínio por ambiente
+3 · Testes de navegador de staging
+Android / LG webOS: mantidos no arquivo, desligados (publish_native=false)
 ```
 
-Sem trigger cruzado entre pipelines.
+### Variáveis do repositório (DevOps)
+
+O passo Configure falha com mensagem explícita se alguma estiver vazia.
+
+| Ambiente | Variáveis |
+|----------|-----------|
+| dev | `IA_DEV_API_ENTRYPOINT`, `IA_DEV_SOCKET`, `IA_DEV_APP_DOMAIN` |
+| staging | `IA_STAGING_API_ENTRYPOINT`, `IA_STAGING_SOCKET`, `IA_STAGING_APP_DOMAIN` |
+| master | `IA_PROD_API_ENTRYPOINT`, `IA_PROD_SOCKET`, `IA_PROD_APP_DOMAIN` |
+
+`*_API_ENTRYPOINT` aponta para a api-ia do ambiente; `*_APP_DOMAIN` é o vhost
+publicado (também enviado como `App-Domain` ao carregar `/themes-colors.css`).
+
+### Segredos de FTP
+
+- dev: `DEV_HOST`, `DEV_USER`, `DEV_PASS`
+- staging: `STAGING_HOST`, `STAGING_USER`, `STAGING_PASS`
+- master: `IA_HOST`, `IA_USER`, `IA_PASS`
 
 ### Disparo manual com etapas desligadas
 
-No disparo manual, cada etapa de publicação pode ser desligada para subir algo
-mais rápido:
-
-- `skip_web`: pula a publicação web (FTP); os testes de staging, que dependem
-  dela, também não rodam.
+- `skip_web`: pula a publicação web (FTP); os testes de staging também não rodam.
 - `skip_tests`: pula os testes de navegador de staging.
-- `skip_android` e `skip_webos`: pulam os builds nativos de master.
 
-Um deploy de staging sem os testes **não** libera a produção: a trava de produção
-só aceita um deploy de staging em que os testes rodaram e passaram. Publicar em
-produção sem staging continua exigindo `force_deploy`.
-
-### Domínio e tema por app
-
-O deploy grava `DOMAIN` no `env.local.js` para que o runtime envie o `App-Domain`
-correto ao carregar `/themes-colors.css`.
-
-- `dev` usa `https://d.controleonline.com`.
-- `staging` usa `https://staging.controleonline.com`.
-- `master` usa domínio por app, por exemplo `https://crm.controleonline.com`,
-  `https://pos.controleonline.com`, `https://manager.controleonline.com`,
-  `https://shop.controleonline.com` e `https://admin.controleonline.com`.
-- O Android também recebe domínio por app em `master`; `MANAGER_APP` permanece no
-  domínio manager.
-
-Os domínios de produção seguem os namespaces dos logos existentes em
-`src/assets/<app>/`, o que mantém a resolução de tema específica por produto.
-
-## Lave-Go
-
-Os deploys da Lave-Go (web, Android e PDV Cielo) ficam no repositório `ControleOnline/lave-go` (app-community#1814).
+Um deploy de staging sem os testes **não** libera a produção; publicar em produção
+sem staging continua exigindo `force_deploy`.

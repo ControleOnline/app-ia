@@ -108,7 +108,7 @@ runs:
       shell: bash
       env:
         APP_ENV: production
-      run: npm run manager:prepare && npx expo export --platform web
+      run: npm run app:prepare && npx expo export --platform web
 
     # Static healthcheck (#1858): the monitor checks https://<domain>/health.json, no PHP needed.
     - name: Write health.json (version, commit, build date)

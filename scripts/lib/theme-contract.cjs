@@ -35,8 +35,10 @@ function generateThemeContract(root = path.resolve(__dirname, '../..')) {
   const contract = parseThemeMap(fs.readFileSync(path.join(root, 'docs/themes/themes-map.md'), 'utf8'));
   // Consumption is derived from source; the allowed vocabulary is owned by Markdown.
   const consumed = new Set();
+  // app-ia has no Manager experience screens; no Manager tokens are consumed.
   const directory = path.join(root, 'src/components/manager-preview');
-  for (const name of fs.readdirSync(directory).filter(name => name.endsWith('.js'))) {
+  const managerFiles = fs.existsSync(directory) ? fs.readdirSync(directory) : [];
+  for (const name of managerFiles.filter(name => name.endsWith('.js'))) {
     const source = fs.readFileSync(path.join(directory, name), 'utf8');
     for (const match of source.matchAll(/\b(?:c|colors|palette)\.([a-zA-Z][a-zA-Z0-9_]*)/g)) {
       if (contract.names.includes(match[1])) consumed.add(match[1]);

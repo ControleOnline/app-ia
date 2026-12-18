@@ -17,17 +17,17 @@ function run(t, {bridge, submodule} = {}) {
   return spawnSync(process.execPath, [path.join(root, 'scripts/validate-smoke-flow-catalog.cjs')], {encoding: 'utf8'});
 }
 test('canonical wiki bridge validates all business flows without submodules', t => {
-  const result = run(t, {bridge: 'https://github.com/ControleOnline/app-community/wiki\n'});
+  const result = run(t, {bridge: 'https://github.com/ControleOnline/app-ia/wiki\n'});
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Validated 11 browser smoke flows/);
 });
 test('a different wiki is rejected even when the legacy submodule is valid', t => {
-  const result = run(t, {bridge: 'https://github.com/ControleOnline/ui-products/wiki', submodule: '[submodule "docs/wiki"]\npath = docs/wiki\nurl = https://github.com/ControleOnline/app-community.wiki.git\n'});
+  const result = run(t, {bridge: 'https://github.com/ControleOnline/ui-products/wiki', submodule: '[submodule "docs/wiki"]\npath = docs/wiki\nurl = https://github.com/ControleOnline/app-ia.wiki.git\n'});
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /must reference the canonical/);
 });
 test('legacy canonical submodule remains supported', t => {
-  assert.equal(run(t, {submodule: '[submodule "docs/wiki"]\npath = docs/wiki\nurl = https://github.com/ControleOnline/app-community.wiki.git\n'}).status, 0);
+  assert.equal(run(t, {submodule: '[submodule "docs/wiki"]\npath = docs/wiki\nurl = https://github.com/ControleOnline/app-ia.wiki.git\n'}).status, 0);
 });
 test('missing documentation reference remains a failure', t => {
   assert.notEqual(run(t).status, 0);
