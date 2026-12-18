@@ -1,0 +1,72 @@
+{
+  "files": [
+    {
+      "package": "@controleonline/ui-common",
+      "version": "1.2.159",
+      "file": "src/react/components/DefaultProvider.web.configuration.js",
+      "before": "0000000000000000000000000000000000000000000000000000000000000000",
+      "after": "bd8130328ff049635a1d9a0146ddba1b54cd76afdb85d361da486b72fe6d5917",
+      "replacements": []
+    },
+    {
+      "package": "@controleonline/ui-common",
+      "version": "1.2.159",
+      "file": "src/react/components/DefaultProvider.web.js",
+      "before": "0000000000000000000000000000000000000000000000000000000000000000",
+      "after": "a7b667eb97979d60a4e4fb69fbda920fa884d550569a437c43eb12e92dedf9fa",
+      "replacements": []
+    },
+    {
+      "package": "@controleonline/ui-layout",
+      "version": "1.0.23",
+      "file": "src/react/App.js",
+      "before": "0000000000000000000000000000000000000000000000000000000000000000",
+      "after": "17436f95bee5437d8dd13264fa6f209ebc1bb64389c1f832381ceb6b5d5e961e",
+      "replacements": [
+        [
+          "import React, { useState",
+          "import AdminBootstrapLoading from '@controleonline/../../src/components/bootstrap/AdminBootstrapLoading'\nimport React, { useState"
+        ],
+        [
+          "  const [bootstrapReady, setBootstrapReady] = useState(false)",
+          "  const [bootstrapReady, setBootstrapReady] = useState(false)\n  const [bootstrapError, setBootstrapError] = useState('')\n  const handleBootstrapReady = useCallback((ready = true, error = '') => {\n    setBootstrapReady(ready)\n    setBootstrapError(error)\n  }, [])"
+        ],
+        [
+          "onBootstrapReady={() => setBootstrapReady(true)}",
+          "onBootstrapReady={handleBootstrapReady}"
+        ],
+        [
+          "        {shouldShowSplash && (",
+          "        {shouldShowSplash && Platform.OS === 'web' && appType === 'ADMIN' ? (\n          <AdminBootstrapLoading error={bootstrapError} onRetry={() => window.location.reload()} />\n        ) : shouldShowSplash && ("
+        ],
+        [
+          "          </MessageProvider>\n        </TouchFeedbackProvider>\n\n        {shouldShowSplash && Platform.OS === 'web' && appType === 'ADMIN' ? (\n          <AdminBootstrapLoading error={bootstrapError} onRetry={() => window.location.reload()} />\n        ) : shouldShowSplash && (\n          <View style={inlineStyle_150_16}>\n",
+          "          </MessageProvider>\n        </TouchFeedbackProvider>\n\n        {shouldShowSplash && Platform.OS === 'web' && ['ADMIN', 'MANAGER', 'POS'].includes(appType) ? (\n          <AdminBootstrapLoading error={bootstrapError} onRetry={() => window.location.reload()} />\n        ) : shouldShowSplash && (\n          <View style={inlineStyle_150_16}>\n"
+        ]
+      ],
+      "previous": [
+        {
+          "after": "c1ef5c56dcdb2b9603dd96b1f271df9e2e79f5dba9ba0ab3334156a162dd5a67",
+          "replacements": [
+            [
+              "import React, { useState",
+              "import AdminBootstrapLoading from '@controleonline/../../src/components/bootstrap/AdminBootstrapLoading'\nimport React, { useState"
+            ],
+            [
+              "  const [bootstrapReady, setBootstrapReady] = useState(false)",
+              "  const [bootstrapReady, setBootstrapReady] = useState(false)\n  const [bootstrapError, setBootstrapError] = useState('')\n  const handleBootstrapReady = useCallback((ready = true, error = '') => {\n    setBootstrapReady(ready)\n    setBootstrapError(error)\n  }, [])"
+            ],
+            [
+              "onBootstrapReady={() => setBootstrapReady(true)}",
+              "onBootstrapReady={handleBootstrapReady}"
+            ],
+            [
+              "        {shouldShowSplash && (",
+              "        {shouldShowSplash && Platform.OS === 'web' && appType === 'ADMIN' ? (\n          <AdminBootstrapLoading error={bootstrapError} onRetry={() => window.location.reload()} />\n        ) : shouldShowSplash && ("
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

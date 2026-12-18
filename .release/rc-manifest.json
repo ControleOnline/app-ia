@@ -1,0 +1,19 @@
+{
+  "version": "1.10.280",
+  "rc": 1,
+  "branch": "rc/1.10.280-rc.1",
+  "baseMaster": "4e49d2f67c84167488070c9889eef072a7a53c92",
+  "baseTag": "v1.10.279",
+  "tasks": [
+    2066,
+    1858
+  ],
+  "taskRepository": "ControleOnline/app-community",
+  "frozen": true,
+  "repositories": {
+    "ControleOnline/app-community": "490cf20967f11a06794206128243b7e461f341b1"
+  },
+  "validation": {
+    "rc1": "ui-crm 1.0.115 (config IA reassume chamado, api-platform-mcp#214) + health.json estatico no build web (#1858), sobre a 1.10.279."
+  }
+}

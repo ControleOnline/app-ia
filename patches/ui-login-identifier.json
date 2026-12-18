@@ -1,0 +1,66 @@
+{
+  "file": "src/react/pages/sign-in/index.js",
+  "replacements": [
+    [
+      "export default function SignIn({navigation}) {",
+      "export default function SignIn({navigation, identifierLabel, identifierRequiredMessage, identifierIcon = 'mail', introMessage, createAccountLabel}) {"
+    ],
+    [
+      "    const newErrors = validateSignInForm(username, password);",
+      "    const newErrors = validateSignInForm(username, password);\n    if (newErrors.username && identifierRequiredMessage) newErrors.username = identifierRequiredMessage;"
+    ],
+    [
+      "                name=\"mail\"",
+      "                name={identifierIcon}"
+    ],
+    [
+      "                placeholder={global.t?.t('auth', 'label', 'Email') || 'Email'}",
+      "                accessibilityLabel={identifierLabel || global.t?.t('auth', 'label', 'Email') || 'Email'}\n                placeholder={identifierLabel || global.t?.t('auth', 'label', 'Email') || 'Email'}"
+    ],
+    [
+      "              {global.t?.t(\n                'auth',\n                'label',\n                'Entre com suas credenciais para acessar',",
+      "              {introMessage || global.t?.t(\n                'auth',\n                'label',\n                'Entre com suas credenciais para acessar',"
+    ],
+    [
+      "                {global.t?.t('auth', 'label', 'createAccount') || 'Criar conta'}",
+      "                {createAccountLabel || global.t?.t('auth', 'label', 'createAccount') || 'Criar conta'}"
+    ],
+    [
+      "            <Animatable.Text\n              animation=\"fadeIn\"\n              delay={400}\n              style={styles.subtitle}>",
+      "            {introMessage !== null && <Animatable.Text\n              animation=\"fadeIn\"\n              delay={400}\n              style={styles.subtitle}>"
+    ],
+    [
+      "              ) || 'Entre com suas credenciais para acessar'}\n            </Animatable.Text>",
+      "              ) || 'Entre com suas credenciais para acessar'}\n            </Animatable.Text>}"
+    ],
+    [
+      "                style={styles.logoContainer}>",
+      "                style={[styles.logoContainer, introMessage === null && {marginBottom: 0}]}>"
+    ],
+    [
+      "import {createStyles, resolveSignInTheme} from './index.styles';",
+      "import {createStyles, resolveSignInTheme} from './index.styles';\nimport {resolveLoginFieldColors} from '@controleonline/../../src/styles/loginFieldColors';"
+    ],
+    [
+      "  const styles = useMemo(() => createStyles(theme), [theme]);",
+      "  const styles = useMemo(() => createStyles(theme), [theme]);\n  const loginFields = resolveLoginFieldColors(theme);",
+      "  const styles = useMemo(() => createStyles(theme), [theme]);\n  const loginFields = resolveLoginFieldColors(theme, APP_ENV.DOMAIN);"
+    ],
+    [
+      "                styles.inputContainer,\n                errors.username && styles.inputError,",
+      "                styles.inputContainer,\n                {backgroundColor: loginFields.backgroundColor},\n                errors.username && styles.inputError,"
+    ],
+    [
+      "                placeholderTextColor={theme.inputPlaceholderText}\n                style={styles.input}\n                value={username}",
+      "                placeholderTextColor={loginFields.placeholderColor}\n                style={[styles.input, {color: loginFields.textColor}]}\n                value={username}"
+    ],
+    [
+      "                styles.inputContainer,\n                errors.password && styles.inputError,",
+      "                styles.inputContainer,\n                {backgroundColor: loginFields.backgroundColor},\n                errors.password && styles.inputError,"
+    ],
+    [
+      "                placeholderTextColor={theme.inputPlaceholderText}\n                style={styles.input}\n                value={password}",
+      "                placeholderTextColor={loginFields.placeholderColor}\n                style={[styles.input, {color: loginFields.textColor}]}\n                value={password}"
+    ]
+  ]
+}

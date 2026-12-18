@@ -1,0 +1,57 @@
+name: Pull Request Checks
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+      - staging
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+
+      - name: Check JavaScript syntax
+        run: find src -name '*.js' -print0 | xargs -0 -r -n1 node --check
+
+      - name: Test npm module validation and browser fixture resolution
+        run: node --test smoke/support/text-checks.test.cjs scripts/validate-company-contract.test.cjs scripts/browser-module-paths.test.cjs scripts/browser-env.test.cjs scripts/validate-smoke-flow-catalog.test.cjs scripts/validate-dev-api-target.test.cjs
+
+      - name: Verify deployment domain and API endpoints
+        run: node node_modules/jest/bin/jest.js --config='{"testEnvironment":"node","transform":{},"testPathIgnorePatterns":["/node_modules/"]}' src/tests/scripts/resolveAppDomain.test.js src/tests/workflows/webDeployDomains.test.js src/tests/workflows/webExportDeployConfig.test.js src/tests/web/pwaManifest.test.js src/tests/web/firebaseMessagingSw.test.js src/tests/workflows/androidPlayReviewFlag.test.js --runInBand
+
+      - name: Verify published card layout regression coverage
+        run: npm run test:cards-layout
+
+      - name: Validate browser smoke flow catalog
+        run: npm run test:browser:flows
+
+      - name: Check diff hygiene
+        run: git diff --check
+
+  # The mocked browser-smoke suite (local build, all app types) was removed from PR checks
+  # (#1945): screen smokes (smoke/screens) run without mocks against the published dev
+  # environment (QA) and staging (job "3 · Staging browser tests", production gate).
+  # The old suite stays available locally: npm run test:browser.

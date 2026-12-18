@@ -1,0 +1,365 @@
+name: Android Build
+description: Expo prebuild + Gradle (AAB/APK) + optional publish (Play / GitHub Releases / FTP)
+
+inputs:
+  app_type:
+    description: "Optional legacy. Prefer domain; type for package/assets is derived from domain host when empty."
+    required: false
+    default: ""
+  display_name:
+    required: true
+  package_name:
+    required: false
+    default: ""
+  expo_name:
+    required: false
+    default: ""
+  expo_slug:
+    required: false
+    default: ""
+  api_entrypoint:
+    required: false
+    default: "https://api.controleonline.com"
+  domain:
+    required: false
+    default: "https://app.controleonline.com"
+  manager_app:
+    required: false
+    default: "https://app.controleonline.com"
+  socket:
+    required: false
+    default: "wss://api.controleonline.com"
+  sign_release:
+    description: Apply production signing (disable only for validation artifacts)
+    required: false
+    default: "true"
+  build_aab:
+    required: false
+    default: "true"
+  build_apk:
+    required: false
+    default: "true"
+  publish_play:
+    required: false
+    default: "false"
+  publish_github:
+    required: false
+    default: "false"
+  play_track:
+    required: false
+    default: "internal"
+  play_status:
+    required: false
+    default: "completed"
+  play_changes_not_sent_for_review:
+    description: >-
+      Commit the Play edit without sending it for review (Play then waits for a manual
+      "Send for review" in the Console). "true" / "false" set it explicitly; "auto" (default)
+      enables it only for the SERVICE app type derived from the domain (app-community#1491).
+    required: false
+    default: "auto"
+  bump_version_code_from_package:
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve package / slug / name
+      shell: bash
+      run: |
+        set -e
+        DOMAIN_RAW="${{ inputs.domain }}"
+        HOST=$(echo "$DOMAIN_RAW" | sed -E 's#^https?://##; s#/.*##; s#^www\.##')
+        APP_TYPE="${{ inputs.app_type }}"
+        if [ -z "$APP_TYPE" ]; then
+          case "$HOST" in
+            admin.*|admin.controleonline.com) APP_TYPE=ADMIN ;;
+            checkout.*|checkout.controleonline.com) APP_TYPE=CHECKOUT ;;
+            crm.*|crm.controleonline.com) APP_TYPE=CRM ;;
+            delivery.*|delivery.controleonline.com) APP_TYPE=DELIVERY ;;
+            menu.*|menu.controleonline.com) APP_TYPE=MENU ;;
+            pos.*|pos.controleonline.com) APP_TYPE=POS ;;
+            ppc.*|ppc.controleonline.com|display.*) APP_TYPE=PPC ;;
+            service.*|service.controleonline.com) APP_TYPE=SERVICE ;;
+            shop.*|shop.controleonline.com) APP_TYPE=SHOP ;;
+            mkt.*|mkt.controleonline.com) APP_TYPE=MKT ;;
+            manager.*|manager.controleonline.com|app.*|app.controleonline.com) APP_TYPE=MANAGER ;;
+            *) APP_TYPE=MANAGER ;;
+          esac
+        fi
+        APP_DISPLAY_NAME="${{ inputs.display_name }}"
+        APP_LOWER=$(echo "$APP_TYPE" | tr '[:upper:]' '[:lower:]')
+        PACKAGE_NAME="${{ inputs.package_name }}"
+        [ -z "$PACKAGE_NAME" ] && PACKAGE_NAME="com.controleonline.${APP_LOWER}"
+        EXPO_NAME="${{ inputs.expo_name }}"
+        [ -z "$EXPO_NAME" ] && EXPO_NAME="On ${APP_DISPLAY_NAME}"
+        EXPO_SLUG="${{ inputs.expo_slug }}"
+        [ -z "$EXPO_SLUG" ] && EXPO_SLUG="${APP_LOWER}-controle-online"
+        {
+          echo "APP_TYPE=$APP_TYPE"
+          echo "APP_DISPLAY_NAME=$APP_DISPLAY_NAME"
+          echo "APP_LOWER=$APP_LOWER"
+          echo "PACKAGE_NAME=$PACKAGE_NAME"
+          echo "EXPO_NAME=$EXPO_NAME"
+          echo "EXPO_SLUG=$EXPO_SLUG"
+        } >> "$GITHUB_ENV"
+
+    - name: Update Submodules
+      shell: bash
+      run: |
+        git submodule sync --recursive
+        git submodule update --recursive --init --checkout
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - uses: gradle/actions/setup-gradle@v3
+
+    - uses: amyu/setup-android@v4
+      with:
+        sdk-version: "36"
+        build-tools-version: "36.0.0"
+        ndk-version: "27.1.12297006"
+
+    - uses: actions/setup-node@v5
+      with:
+        node-version: "20"
+
+    - name: Generate env.local.js
+      shell: bash
+      run: |
+        set -e
+        ZOOM=$(node -p "require('./config/env.local.sample').env.ZOOM ?? 100")
+        cat > ./config/env.local.js << ENVEOF
+        const env = {
+          API_ENTRYPOINT: '${{ inputs.api_entrypoint }}',
+          DOMAIN: '${{ inputs.domain }}',
+          MANAGER_APP: '${{ inputs.manager_app }}',
+          SOCKET: '${{ inputs.socket }}',
+          ZOOM: ${ZOOM},
+          NEW_RELIC: {
+            LICENSE_KEY: process.env.NEW_RELIC_LICENSE_KEY || '',
+            APPLICATION_ID: process.env.NEW_RELIC_APPLICATION_ID || '',
+            ACCOUNT_ID: process.env.NEW_RELIC_ACCOUNT_ID || '',
+            TRUST_KEY: process.env.NEW_RELIC_TRUST_KEY || '',
+            BEACON: process.env.NEW_RELIC_BEACON || '',
+            ERROR_BEACON: process.env.NEW_RELIC_ERROR_BEACON || ''
+          }
+        };
+        module.exports = { env };
+        ENVEOF
+
+    - name: Backup and patch app.json
+      shell: bash
+      run: |
+        set -e
+        cp app.json app.json.backup
+        node -e "
+          const fs=require('fs');
+          const app=require('./app.json');
+          app.expo=app.expo||{};
+          app.expo.name=process.env.EXPO_NAME;
+          app.expo.slug=process.env.EXPO_SLUG;
+          app.expo.android=app.expo.android||{};
+          app.expo.android.package=process.env.PACKAGE_NAME;
+          fs.writeFileSync('./app.json', JSON.stringify(app,null,2));
+        "
+
+    - name: Configure assets
+      shell: bash
+      run: |
+        if [ "$APP_TYPE" = "MKT" ] && [ -f "src/assets/manager/splash.png" ]; then
+          cp "src/assets/manager/splash.png" "src/assets/splash.png"
+        fi
+        if [ -f scripts/configure-assets.js ]; then
+          node scripts/configure-assets.js "$APP_TYPE"
+        elif [ -d "assets/${APP_LOWER}" ]; then
+          cp -R "assets/${APP_LOWER}/." assets/ 2>/dev/null || true
+        fi
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Preserve the reviewed lock; never repair dependency versions in CI.
+        npm install --legacy-peer-deps --no-package-lock --no-audit --no-fund
+        npm run manager:prepare
+        node scripts/apply-native-screens-patch.cjs
+        node -e "require('./node_modules/expo/package.json')"
+        APP_ENV=production node scripts/validate-module-contract.cjs --mode=production
+
+    - name: Firebase config
+      shell: bash
+      run: |
+        # FCM push (app-community#1766). `expo prebuild --clean` recreates android/, so the file
+        # goes through app.config.js (FIREBASE_ANDROID_GOOGLE_SERVICES_FILE) instead of android/app.
+        # One google-services.json holds every Android app (MANAGER, CRM...) of the Firebase project.
+        FILE=""
+        if [ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]; then
+          mkdir -p config/firebase
+          # The secret may hold the raw JSON or its base64 (app-community#2029).
+          if printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | head -c1 | grep -q '{'; then
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > config/firebase/google-services.ci.json
+          else
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" | base64 -d > config/firebase/google-services.ci.json || true
+          fi
+          FILE=./config/firebase/google-services.ci.json
+        elif [ -f "config/firebase/${APP_LOWER}/google-services.json" ]; then
+          FILE="./config/firebase/${APP_LOWER}/google-services.json"
+        fi
+        if [ -z "$FILE" ]; then
+          echo "::warning::No google-services.json (secret FIREBASE_GOOGLE_SERVICES_JSON): the app is built without push."
+          exit 0
+        fi
+        # Project and package names only (no keys), to tell which Android apps the file covers.
+        node -e "try{const j=require('$FILE');console.log('Firebase project:',j.project_info?.project_id,'| packages:',(j.client||[]).map(c=>c.client_info?.android_client_info?.package_name).join(', '))}catch(e){console.log('::warning::google-services.json is not valid JSON')}" || true
+        if ! node -e "const j=require('$FILE');process.exit((j.client||[]).some(c=>c.client_info?.android_client_info?.package_name===process.env.PACKAGE_NAME)?0:1)"; then
+          echo "::warning::google-services.json has no Android app for ${PACKAGE_NAME}: the app is built without push."
+          exit 0
+        fi
+        echo "FIREBASE_ANDROID_GOOGLE_SERVICES_FILE=$FILE" >> "$GITHUB_ENV"
+
+    - name: Bump versionCode
+      if: inputs.publish_play == 'true' || inputs.bump_version_code_from_package == 'true'
+      shell: bash
+      run: |
+        node -e "
+          const fs=require('fs');
+          const app=require('./app.json');
+          app.expo.android=app.expo.android||{};
+          const current=Number(app.expo.android.versionCode || app.versionCode || 0);
+          const day=Math.floor((Date.now()-Date.UTC(2020,0,1))/86400000);
+          const run=Number(process.env.GITHUB_RUN_NUMBER || 0) % 10000;
+          const attempt=Number(process.env.GITHUB_RUN_ATTEMPT || 1) % 10;
+          const generated=(day*100000)+(run*10)+attempt;
+          const versionCode=Math.max(current+1, generated);
+          app.expo.android.versionCode=versionCode;
+          app.versionCode=versionCode;
+          fs.writeFileSync('./app.json', JSON.stringify(app,null,2));
+          console.log('Android versionCode:', versionCode);
+          fs.appendFileSync(process.env.GITHUB_ENV, 'ANDROID_VERSION_CODE=' + versionCode + '\n');
+        "
+
+    - name: Prebuild
+      shell: bash
+      run: node node_modules/expo/bin/cli prebuild --clean --platform android --no-install
+
+    - name: Signing files
+      if: inputs.sign_release == 'true'
+      shell: bash
+      run: |
+        set -e
+        mkdir -p ./config/android
+        echo "$CERT" | base64 -d > ./config/android/controle-online.keystore
+        echo "MYAPP_UPLOAD_STORE_FILE=./config/android/controle-online.keystore" > ./config/android/env.properties
+        echo "MYAPP_UPLOAD_KEY_ALIAS=controle-online" >> ./config/android/env.properties
+        echo "MYAPP_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> ./config/android/env.properties
+        echo "MYAPP_UPLOAD_KEY_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> ./config/android/env.properties
+
+    - name: Gradle build
+      shell: bash
+      run: |
+        set -e
+        if [ "${{ inputs.sign_release }}" != "true" ] && {
+          [ "${{ inputs.publish_play }}" = "true" ] || [ "${{ inputs.publish_github }}" = "true" ];
+        }; then
+          echo "::error::Production signing is required for publication."
+          exit 1
+        fi
+        cd android
+        TASKS=""
+        [ "${{ inputs.build_aab }}" = "true" ] && TASKS="$TASKS bundleRelease"
+        [ "${{ inputs.build_apk }}" = "true" ] && TASKS="$TASKS assembleRelease"
+        [ -z "$TASKS" ] && { echo "No build targets"; exit 1; }
+        SIGNING_ARGS=()
+        if [ "${{ inputs.sign_release }}" = "true" ]; then
+          SIGNING_ARGS=(--init-script ../signing.gradle)
+        fi
+        # shellcheck disable=SC2086
+        ./gradlew $TASKS "${SIGNING_ARGS[@]}" \
+          -Dorg.gradle.jvmargs="-Xmx6144m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+
+    - name: Extract version
+      shell: bash
+      run: |
+        VERSION=$(node -p "require('./app.json').expo.version")
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: android-${{ inputs.app_type }}-${{ env.VERSION }}
+        path: |
+          android/app/build/outputs/bundle/release/*.aab
+          android/app/build/outputs/apk/release/*.apk
+          src/assets/splash.png
+        if-no-files-found: warn
+
+    - name: GitHub Release (AAB + APK)
+      if: inputs.publish_github == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -e
+        RELEASE_TAG="v${VERSION}"
+        RELEASE_DIR="${RUNNER_TEMP}/release-assets"
+        mkdir -p "$RELEASE_DIR"
+        ASSETS=""
+        AAB=$(find ./android/app/build/outputs/bundle/release -name '*.aab' 2>/dev/null | head -n1 || true)
+        APK=$(find ./android/app/build/outputs/apk/release -name '*.apk' 2>/dev/null | head -n1 || true)
+        [ -n "$AAB" ] && cp "$AAB" "${RELEASE_DIR}/${EXPO_SLUG}-release.aab" && ASSETS="$ASSETS ${RELEASE_DIR}/${EXPO_SLUG}-release.aab"
+        [ -n "$APK" ] && cp "$APK" "${RELEASE_DIR}/${EXPO_SLUG}-release.apk" && ASSETS="$ASSETS ${RELEASE_DIR}/${EXPO_SLUG}-release.apk"
+        [ -z "$ASSETS" ] && exit 0
+        if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          # shellcheck disable=SC2086
+          gh release upload "$RELEASE_TAG" $ASSETS --clobber
+        else
+          # shellcheck disable=SC2086
+          gh release create "$RELEASE_TAG" $ASSETS --title "Controle Online ${VERSION}" --notes "Build v${VERSION} (${APP_TYPE})"
+        fi
+
+    - name: Play Store (AAB)
+      if: inputs.publish_play == 'true'
+      shell: bash
+      run: |
+        set -e
+        echo "$ANDROID_SERVICE_ACCOUNT_JSON" | base64 -d > /tmp/service_account.json
+
+    # Play flips between demanding and refusing changesNotSentForReview depending on the app's
+    # review state (app-community#1491 vs. "Changes are sent for review automatically").
+    # Try the configured value first; if the commit fails, retry once with the opposite value.
+    - name: Upload to Play
+      id: play_upload
+      if: inputs.publish_play == 'true'
+      continue-on-error: true
+      uses: r0adkll/upload-google-play@v1
+      with:
+        serviceAccountJson: /tmp/service_account.json
+        packageName: ${{ env.PACKAGE_NAME }}
+        releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+        track: ${{ inputs.play_track }}
+        status: ${{ inputs.play_status }}
+        # env.APP_TYPE is derived from the domain in "Resolve package / slug / name" (inputs.app_type is empty in deploy.yml).
+        changesNotSentForReview: ${{ inputs.play_changes_not_sent_for_review == 'true' || (inputs.play_changes_not_sent_for_review != 'false' && env.APP_TYPE == 'SERVICE') }}
+
+    - name: Upload to Play (retry with the opposite changesNotSentForReview)
+      if: inputs.publish_play == 'true' && steps.play_upload.outcome == 'failure'
+      uses: r0adkll/upload-google-play@v1
+      with:
+        serviceAccountJson: /tmp/service_account.json
+        packageName: ${{ env.PACKAGE_NAME }}
+        releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+        track: ${{ inputs.play_track }}
+        status: ${{ inputs.play_status }}
+        # env.APP_TYPE is derived from the domain in "Resolve package / slug / name" (inputs.app_type is empty in deploy.yml).
+        changesNotSentForReview: ${{ !(inputs.play_changes_not_sent_for_review == 'true' || (inputs.play_changes_not_sent_for_review != 'false' && env.APP_TYPE == 'SERVICE')) }}
+
+    - name: Restore app.json
+      if: always()
+      shell: bash
+      run: |
+        [ -f app.json.backup ] && cp app.json.backup app.json || true
