@@ -114,7 +114,7 @@ describe('background runtime Firebase inbox', () => {
     const realtimeCapable = service.slice(service.indexOf('fun isRealtimeCapable'), service.indexOf('fun isPrintCapable'));
     expect(realtimeCapable).not.toContain('socketUrl');
     expect(realtimeCapable).toContain('apiBaseUrl.isNotEmpty()');
-    const sync = service.slice(service.indexOf('private fun syncFirebaseRealtime'), service.indexOf('private fun syncSocketConnection'));
+    const sync = service.slice(service.indexOf('private fun syncFirebaseRealtime'), service.indexOf('private fun syncSocketConnection()'));
     expect(sync).toContain('selectRealtimeOwnerRegistrationCandidate(activeRegistrations.values)');
     expect(sync).toContain('firebaseRealtime.stop()');
     expect(service).toContain('      syncSocketConnection()\n      syncFirebaseRealtime()');
