@@ -42,6 +42,10 @@ jobs:
       - name: Verify deployment domain and API endpoints
         run: node node_modules/jest/bin/jest.js --config='{"testEnvironment":"node","transform":{},"testPathIgnorePatterns":["/node_modules/"]}' src/tests/scripts/resolveAppDomain.test.js src/tests/workflows/webDeployDomains.test.js src/tests/workflows/webExportDeployConfig.test.js src/tests/web/pwaManifest.test.js src/tests/web/firebaseMessagingSw.test.js src/tests/workflows/androidPlayReviewFlag.test.js --runInBand
 
+      # Background runtime config plugin (boot receiver, permissions, Firebase realtime templates).
+      - name: Verify background runtime config plugin
+        run: node node_modules/jest/bin/jest.js --config='{"testEnvironment":"node","transform":{},"testPathIgnorePatterns":["/node_modules/"]}' src/tests/plugins/backgroundRuntime.test.js --runInBand
+
       - name: Verify published card layout regression coverage
         run: npm run test:cards-layout
 
