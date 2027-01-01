@@ -49,7 +49,8 @@ describe('background runtime Firebase inbox', () => {
   const fs = require('fs');
   const path = require('path');
   const root = path.resolve(__dirname, '../../..');
-  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  // Templates are committed with CRLF endings; normalize so multi-line assertions hold.
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
   const TEMPLATES = 'plugins/background-runtime/templates';
   const service = read(`${TEMPLATES}/BackgroundRuntimeService.kt.template`);
   const realtime = read(`${TEMPLATES}/BackgroundRuntimeFirebaseRealtime.kt.template`);
@@ -114,7 +115,7 @@ describe('background runtime Firebase inbox', () => {
     const realtimeCapable = service.slice(service.indexOf('fun isRealtimeCapable'), service.indexOf('fun isPrintCapable'));
     expect(realtimeCapable).not.toContain('socketUrl');
     expect(realtimeCapable).toContain('apiBaseUrl.isNotEmpty()');
-    const sync = service.slice(service.indexOf('private fun syncFirebaseRealtime'), service.indexOf('private fun syncSocketConnection'));
+    const sync = service.slice(service.indexOf('private fun syncFirebaseRealtime'), service.indexOf('private fun syncSocketConnection()'));
     expect(sync).toContain('selectRealtimeOwnerRegistrationCandidate(activeRegistrations.values)');
     expect(sync).toContain('firebaseRealtime.stop()');
     expect(service).toContain('      syncSocketConnection()\n      syncFirebaseRealtime()');
