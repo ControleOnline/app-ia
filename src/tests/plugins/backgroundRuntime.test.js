@@ -49,7 +49,8 @@ describe('background runtime Firebase inbox', () => {
   const fs = require('fs');
   const path = require('path');
   const root = path.resolve(__dirname, '../../..');
-  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  // Templates are committed with CRLF endings; normalize so multi-line assertions hold.
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
   const TEMPLATES = 'plugins/background-runtime/templates';
   const service = read(`${TEMPLATES}/BackgroundRuntimeService.kt.template`);
   const realtime = read(`${TEMPLATES}/BackgroundRuntimeFirebaseRealtime.kt.template`);
