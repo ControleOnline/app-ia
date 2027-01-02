@@ -9,7 +9,8 @@ Proves three things from logcat, with screenshots:
                    the server push a "print" event, which it mirrors into the inbox. The device session can only
                    read its inbox (the database rules deny client writes), so the script cannot write it directly.
   3. print-wake    with the app in the background, an FCM data message {type: print-spool} wakes the runtime and it
-                   polls the spools ("print-spool message received", "print wake: ...").
+                   fetches the spools. Passes only on "print wake: spools fetched (open=N)" with N >= 1 (the
+                   QA spool is still open); "not print-capable" and "spool fetch failed" fail.
 
 The BackgroundRuntimeQA lines (device id, FCM token) exist only in this QA build (BACKGROUND_RUNTIME_QA_HOOKS=true).
 Secrets rule: the API key, Firebase tokens and the FCM token are added to the redaction list as soon as they are
@@ -32,8 +33,9 @@ from app import launch_app, login
 API = os.environ.get('APP_API', '').rstrip('/')
 APP_DOMAIN = re.sub(r'^https?://', '', os.environ.get('APP_WEB', '')).split('/')[0]
 FCM_ACCOUNT = os.environ.get('FCM_QA_SERVICE_ACCOUNT_JSON', '')
-# Device type for the config the inbox check creates. PRINT: POST /print/raw only accepts a printer of the company,
-# and it also makes the registration print-capable for the print-wake check.
+# Device type for the config the inbox check creates. PRINT: POST /print/raw only accepts a printer of the company.
+# It does NOT make the registration print-capable: the native runtime needs managedPrinters and spoolDeviceIds,
+# which ui-common only fills for a PDV/DISPLAY runtime (app-ia resolves its device type to IA).
 QA_DEVICE_TYPE = os.environ.get('QA_DEVICE_TYPE', 'PRINT')
 RUNTIME_TAGS = r'BackgroundRuntime(?:Firebase|QA)?\b|FirebaseMessaging|AndroidRuntime'
 
@@ -84,10 +86,6 @@ def api_session():
     if status != 200 or not isinstance(body, dict) or not body.get('api_key'):
         raise RuntimeError(f'API login of the test user failed (HTTP {status})')
     return secret(body['api_key']), str(body.get('mycompany') or '')
-
-
-def api_key():
-    return api_session()[0]
 
 
 def ensure_device_config(device):
@@ -261,11 +259,15 @@ def background_runtime_checks():
         shell('logcat -c', check=False)
         sent, detail = send_print_spool(token, device)
         received = wait_log(r'BackgroundRuntime\s*\(\s*\d+\): print-spool message received', 90) if sent else None
-        woke = wait_log(r'BackgroundRuntime\s*\(\s*\d+\): print wake: (spools fetched[^\n]*|registration not '
-                        r'print-capable[^\n]*)', 60) if received else None
-        check('print-wake', bool(received and woke) if sent else sent,
+        woke = wait_log(r'BackgroundRuntime\s*\(\s*\d+\): print wake: (spools fetched \(open=(\d+)\)|registration '
+                        r'not print-capable[^\n]*|spool fetch failed[^\n]*)', 60) if received else None
+        # Passes only when the wake-up really fetched the queue and saw the QA spool, still open at this point
+        # (closed in remove_device_config). "not print-capable" and "fetch failed" fail (app-ia#5 QA).
+        fetched = bool(woke and woke.group(2) and int(woke.group(2)) >= 1)
+        check('print-wake', bool(received and fetched) if sent else sent,
               f'{detail}; received: {"yes" if received else "no"}; '
-              f'poll: {woke.group(1) if woke else "no print wake line"}')
+              f'poll: {woke.group(1) if woke else "no print wake line"}'
+              + ('' if fetched or not woke else '; expected "spools fetched (open>=1)" with the QA spool open'))
         notification_shade('03-after-print-wake', 'Notifications after the print-spool wake-up (app in background)')
 
     after = [line for line in logcat().splitlines() if re.search(RUNTIME_TAGS, line)]

@@ -16,8 +16,6 @@ APK = os.environ.get('APK_PATH', '')
 SCENARIO = os.environ.get('SCENARIO', 'screen:home').strip()
 USER = os.environ.get('SMOKE_ADMIN_USERNAME', '')
 PASSWORD = os.environ.get('SMOKE_ADMIN_PASSWORD', '')
-APP_NAME = os.environ.get('APP_DISPLAY_NAME', 'Gestor')
-WIDGET_SIZES = [('2x1', 'Painel'), ('4x2', 'Painel (grande)')]
 SECRETS = [value for value in (USER, PASSWORD) if value]
 
 state = {'sensitive': False, 'package': '', 'shots': [], 'notes': [], 'missing_widgets': 0}
@@ -187,10 +185,6 @@ def tap(node_or_point):
     shell(f'input tap {x} {y}')
 
 
-def long_press(x, y, ms=1500):
-    shell(f'input swipe {x} {y} {x} {y} {ms}')
-
-
 def type_text(value):
     # `input text` takes %s for spaces; the whole value goes through the device shell quoted.
     shell('input text ' + shlex.quote(value.replace(' ', '%s')), quiet=True)
@@ -219,22 +213,6 @@ def screenshot(name, note=''):
     return path
 
 
-def debug_capture(step):
-    """Screenshot + UI dump of an intermediate step into debug/ (never while credentials may show)."""
-    if state['sensitive']:
-        return
-    folder = os.path.join(OUT, 'debug')
-    os.makedirs(folder, exist_ok=True)
-    try:
-        with open(os.path.join(folder, f'{step}.png'), 'wb') as handle:
-            handle.write(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True, timeout=60).stdout)
-        _, raw = dump()
-        if raw:
-            write_text(os.path.join('debug', f'{step}.xml'), raw)
-    except Exception as error:  # noqa: BLE001 - debug evidence is best effort
-        log(f'debug capture {step} failed: {error}')
-
-
 def set_night(enabled):
     shell(f'cmd uimode night {"yes" if enabled else "no"}', check=False)
     sleep(4)
@@ -242,35 +220,6 @@ def set_night(enabled):
 
 def home():
     shell('input keyevent KEYCODE_HOME')
-    sleep(2)
-
-
-def resumed_package():
-    text = shell('dumpsys activity activities', check=False, quiet=True)
-    for key in ('topResumedActivity', 'mResumedActivity', 'ResumedActivity'):
-        match = re.search(key + r'[^\n]*?\bu\d+ ([\w.]+)/', text)
-        if match:
-            return match.group(1)
-    return ''
-
-
-def back_to_launcher():
-    """Leave the app with BACK instead of HOME after a widget drop.
-
-    Pixel Launcher (Launcher3) receives the configure activity's result in its ProxyActivityStarter,
-    which only resumes when the task above it goes away. BACK on the app's root moves the app task
-    back and resumes the proxy, so RESULT_OK lands and the widget stays. HOME resumes the launcher's
-    own task instead, the proxy is finished with RESULT_CANCELED and the bound widget is deleted
-    ("appWidgetId (EXTRA_APPWIDGET_ID) was not returned"), as seen in run 52503730553.
-    """
-    own = state['package']
-    for _ in range(4):
-        if resumed_package() != own:
-            break
-        shell('input keyevent KEYCODE_BACK', check=False)
-        sleep(2)
-    top = resumed_package()
-    log(f'after BACK the resumed package is {top or "unknown"}')
     sleep(2)
 
 

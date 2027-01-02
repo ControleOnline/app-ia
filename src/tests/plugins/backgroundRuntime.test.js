@@ -137,6 +137,14 @@ describe('background runtime Firebase inbox', () => {
     expect(service).toContain('      updateServiceNotification(nextActiveRegistrations.size)\n      logRuntimeSummary(nextActiveRegistrations.values)');
     expect(service).toContain('"firebaseOnly=$firebaseOnly printCapable=$printCapable"');
     expect(service).toContain('"print wake: spools fetched (open=$openSpools)"');
+    // app-ia#5 QA: "cannot print" and "fetch failed" are separate lines, and a fetch with no answer is a failure.
+    expect(service).toContain('"print wake: registration not print-capable (${registration.printCapabilityGaps()})"');
+    expect(service).toContain('"print wake: spool fetch failed (${error.javaClass.simpleName})"');
+    expect(service).not.toContain('not print-capable or spool fetch failed');
+    expect(service).toContain('check(deviceIds.isEmpty() || answered > 0) { "no spool request answered" }');
+    const gaps = service.slice(service.indexOf('fun printCapabilityGaps'), service.indexOf('fun connectionSignature'));
+    expect(gaps).toContain('"spoolDeviceIds=0".takeIf { spoolDeviceIds.isEmpty() }');
+    expect(gaps).not.toContain('$token');
     expect(service).toContain('private suspend fun pollRegistrationSpools(registration: RuntimeRegistration): Int {');
     expect(wake).toContain('"print-spool message received: starting the background runtime"');
     expect(realtime).toContain('Log.i(LOG_TAG, "inbox listener attached")');

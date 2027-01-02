@@ -461,6 +461,20 @@ internal data class RuntimeRegistration(
       !isExpired()
   }
 
+  // Why isPrintCapable() is false, for the print wake-up log. Counts and flags only, never tokens.
+  fun printCapabilityGaps(): String {
+    return listOfNotNull(
+      "backgroundEnabled=false".takeIf { !backgroundEnabled },
+      "printEnabled=false".takeIf { !printEnabled },
+      "apiBaseUrl=empty".takeIf { apiBaseUrl.isEmpty() },
+      "token=empty".takeIf { token.isEmpty() },
+      "deviceId=empty".takeIf { deviceId.isEmpty() },
+      "spoolDeviceIds=0".takeIf { spoolDeviceIds.isEmpty() },
+      "managedPrinters=0".takeIf { managedPrinters.isEmpty() },
+      "expired".takeIf { isExpired() },
+    ).plus("deviceType=${deviceType.ifEmpty { "empty" }}").joinToString(" ")
+  }
+
   fun connectionSignature(): String {
     return listOf(
       registrationId,
@@ -926,13 +940,15 @@ class BackgroundRuntimeService : Service() {
           "print wake: polling spools now (registrations=${registrations.size}, " +
             "printCapable=${registrations.count { it.isPrintCapable() }})",
         )
+        // One line per cause: QA evidence must tell "cannot print" from "fetch failed" (app-ia#5).
         registrations.forEach { registration ->
-          val openSpools = runCatching { pollRegistrationSpools(registration) }.getOrDefault(-1)
-          Log.i(
-            LOG_TAG,
-            if (openSpools < 0) "print wake: registration not print-capable or spool fetch failed"
-            else "print wake: spools fetched (open=$openSpools)",
-          )
+          if (!registration.isPrintCapable()) {
+            Log.i(LOG_TAG, "print wake: registration not print-capable (${registration.printCapabilityGaps()})")
+            return@forEach
+          }
+          runCatching { pollRegistrationSpools(registration) }
+            .onSuccess { openSpools -> Log.i(LOG_TAG, "print wake: spools fetched (open=$openSpools)") }
+            .onFailure { error -> Log.w(LOG_TAG, "print wake: spool fetch failed (${error.javaClass.simpleName})") }
         }
       }
     }
@@ -2150,8 +2166,10 @@ class BackgroundRuntimeService : Service() {
     registration: RuntimeRegistration,
   ): List<JSONObject> {
     val spools = linkedMapOf<String, JSONObject>()
+    val deviceIds = registration.spoolDeviceIds.distinct()
+    var answered = 0
 
-    registration.spoolDeviceIds.distinct().forEach { deviceId ->
+    deviceIds.forEach { deviceId ->
       val responseBody = executeRequest(
         registration = registration,
         path = "spools",
@@ -2160,6 +2178,7 @@ class BackgroundRuntimeService : Service() {
           "status.realStatus" to "open",
         ),
       ) ?: return@forEach
+      answered++
 
       extractCollectionItems(responseBody).forEach { item ->
         val spoolId = resolveSpoolId(item)
@@ -2169,6 +2188,8 @@ class BackgroundRuntimeService : Service() {
       }
     }
 
+    // No answer at all is a failed fetch, not an empty queue (the print wake-up logs it as such).
+    check(deviceIds.isEmpty() || answered > 0) { "no spool request answered" }
     return spools.values.toList()
   }
 
