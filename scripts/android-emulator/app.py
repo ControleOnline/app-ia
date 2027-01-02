@@ -15,7 +15,14 @@ def install():
         raise RuntimeError(f'APK not found: {APK}')
     before = packages()
     adb('install', '-r', '-g', APK, timeout=600)
-    added = sorted(packages() - before)
+    # Right after a cold boot the package list can lag behind a successful
+    # install (run 53315604899), so poll before declaring it missing.
+    added = []
+    for _ in range(15):
+        added = sorted(packages() - before)
+        if added:
+            break
+        sleep(2)
     if not added:
         raise RuntimeError('APK installed but no new package showed up')
     state['package'] = added[0]
