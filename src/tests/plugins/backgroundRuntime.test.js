@@ -128,6 +128,9 @@ describe('background runtime Firebase inbox', () => {
     expect(qaHookValues({BACKGROUND_RUNTIME_QA_HOOKS: 'true'})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'true'});
     expect(service).toContain('private const val QA_HOOKS = "__BACKGROUND_RUNTIME_QA_HOOKS__"');
     expect(service).toContain('if (QA_HOOKS == "true") logQaHooks(registrations)');
+    // A fresh emulator answers AUTHENTICATION_FAILED before the Play services check-in: the hook retries.
+    expect(service).toContain('Tasks.await(FirebaseMessaging.getInstance().token)');
+    expect(service).toContain('"fcm-token attempt $attempt/$QA_FCM_TOKEN_ATTEMPTS failed: $reason"');
   });
 
   it('logs the runtime mode and the print wake-up without tokens or payloads', () => {

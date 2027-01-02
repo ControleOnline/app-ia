@@ -31,6 +31,8 @@ API = os.environ.get('APP_API', '').rstrip('/')
 APP_DOMAIN = re.sub(r'^https?://', '', os.environ.get('APP_WEB', '')).split('/')[0]
 FIREBASE_WEB_API_KEY = os.environ.get('EXPO_PUBLIC_FIREBASE_MESSAGING_API_KEY', '')
 FCM_ACCOUNT = os.environ.get('FCM_QA_SERVICE_ACCOUNT_JSON', '')
+# Device type for the config the inbox check creates (any type makes the device visible to its company).
+QA_DEVICE_TYPE = os.environ.get('QA_DEVICE_TYPE', 'DISPLAY')
 RUNTIME_TAGS = r'BackgroundRuntime(?:Firebase|QA)?\b|FirebaseMessaging|AndroidRuntime'
 
 checks = []
@@ -74,11 +76,36 @@ def http(url, body=None, headers=None, method=None, form=False):
         return error.code, error.read()[:300].decode('utf-8', 'replace')
 
 
-def api_key():
+def api_session():
+    """API key and company (mycompany) of the test user."""
     status, body = http(f'{API}/token', {'username': USER, 'password': PASSWORD}, {'App-Domain': APP_DOMAIN})
     if status != 200 or not isinstance(body, dict) or not body.get('api_key'):
         raise RuntimeError(f'API login of the test user failed (HTTP {status})')
-    return secret(body['api_key'])
+    return secret(body['api_key']), str(body.get('mycompany') or '')
+
+
+def api_key():
+    return api_session()[0]
+
+
+def ensure_device_config(device):
+    """GET /realtime/firebase only serves devices configured in a company of the caller (device_not_found
+    otherwise). A fresh emulator has a new device id: configure it in the test user's company, the same call the
+    device screen makes (POST /device_configs/add-configs). Staging/dev only; remove_device_config() drops it."""
+    key, company = api_session()
+    if not company:
+        return False, 'the test user has no company (mycompany) in the /token answer'
+    headers = {'API-TOKEN': key, 'DEVICE': device, 'App-Domain': APP_DOMAIN}
+    status, _ = http(f'{API}/realtime/firebase?{urllib.parse.urlencode({"device": device})}', headers=headers)
+    if status == 200:
+        return True, 'device already configured in the test company'
+    status, body = http(f'{API}/device_configs/add-configs',
+                        {'device': device, 'people': f'/people/{company}', 'type': QA_DEVICE_TYPE,
+                         'configs': json.dumps({'qa-emulator': '1'})}, headers)
+    if status != 200 or (isinstance(body, dict) and body.get('error')):
+        return False, f'POST /device_configs/add-configs answered HTTP {status}: {body}'
+    state['qa_device_config'] = (body.get('id') if isinstance(body, dict) else None, headers)
+    return True, f'device configured in company {company} (type {QA_DEVICE_TYPE})'
 
 
 def inject_inbox_item(device):
@@ -103,6 +130,15 @@ def inject_inbox_item(device):
     if status != 200:
         return False, f'inbox write answered HTTP {status}: {written}'
     return True, 'inbox item written through the device session'
+
+
+def remove_device_config():
+    """Deletes the config ensure_device_config created, so staging does not collect one per emulator run."""
+    config_id, headers = state.pop('qa_device_config', (None, None))
+    if not config_id:
+        return
+    status, _ = http(f'{API}/device_configs/{config_id}', headers=headers, method='DELETE')
+    log(f'QA device config {config_id} removed (HTTP {status})')
 
 
 def fcm_access_token(account):
@@ -171,28 +207,45 @@ def scenario_background_runtime():
         check('registration', False, 'no "runtime synced" line within 180 s (runtime never registered)')
     notification_shade('02-runtime-notification', 'Foreground notification of the background runtime')
 
-    # 2. Firebase Realtime inbox
+    # 2. Firebase Realtime inbox. The device must be configured in the company first; the runtime only asks
+    # the API again after SESSION_REFRESH_MS, so restart the app to make it register and attach right away.
+    configured, config_detail = ensure_device_config(device) if device else (False, 'no device id')
+    if configured and 'already' not in config_detail:
+        state['early_logcat'] = [line for line in logcat().splitlines() if re.search(RUNTIME_TAGS, line)]
+        shell(f'am force-stop {state["package"]}', check=False)
+        shell('logcat -c', check=False)
+        sleep(2)
+        launch_app()
+        wait_log(r'BackgroundRuntime\s*\(\s*\d+\): runtime synced', 180)
     attached = wait_log(r'BackgroundRuntimeFirebase\s*\(\s*\d+\): (inbox listener attached|Firebase realtime off'
                         r'[^\n]*|Firebase realtime disabled[^\n]*|Firebase realtime session failed[^\n]*)', 120)
     listener = attached.group(1) if attached else 'no BackgroundRuntimeFirebase line within 120 s'
     if not device:
         check('inbox', False, f'no device id from the QA hook; listener: {listener}')
+    elif not configured:
+        check('inbox', False, f'{config_detail}; listener: {listener}')
     else:
         written, detail = inject_inbox_item(device)
         handled = wait_log(r'BackgroundRuntimeFirebase\s*\(\s*\d+\): inbox item handled', 60) if written else None
         check('inbox', bool(handled) if written else written,
-              f'listener: {listener}; {detail}' + ('; "inbox item handled" logged' if handled else ''))
+              f'{config_detail}; listener: {listener}; {detail}' + ('; "inbox item handled" logged' if handled else ''))
+    remove_device_config()
 
     # 3. FCM print-spool wake-up with the app in the background
-    token_match = wait_log(r'BackgroundRuntimeQA\s*\(\s*\d+\): fcm-token (\S+)', 60)
+    token_match = wait_log(r'BackgroundRuntimeQA\s*\(\s*\d+\): fcm-token (\S+)', 270)
     token = secret(token_match.group(1)) if token_match else ''
     # The wake-up step clears logcat to match only its own lines: keep what came before.
-    before = [line for line in logcat().splitlines() if re.search(RUNTIME_TAGS, line)]
+    before = state.pop('early_logcat', [])
+    if before:
+        before.append('--- app restarted after configuring the device ---')
+    before += [line for line in logcat().splitlines() if re.search(RUNTIME_TAGS, line)]
     home()
     shell(f'am kill {state["package"]}', check=False)
     sleep(3)
     if not token:
-        check('print-wake', False, 'no FCM token from the QA hook (google-services.json missing for this package?)')
+        failure = re.findall(r'BackgroundRuntimeQA\s*\(\s*\d+\): (fcm-token attempt [^\n]*)', logcat())
+        check('print-wake', False, 'no FCM token from the QA hook within 270 s'
+              + (f'; last: {failure[-1]}' if failure else ' (google-services.json missing for this package?)'))
     else:
         shell('logcat -c', check=False)
         sent, detail = send_print_spool(token, device)
