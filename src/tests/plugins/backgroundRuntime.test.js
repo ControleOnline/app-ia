@@ -59,6 +59,7 @@ describe('background runtime Firebase inbox', () => {
     ensureFirebaseMessagingDependency,
     ensurePrintWakeService,
     firebaseMessagingValues,
+    qaHookValues,
   } = withBackgroundRuntime.__private__;
 
   it('adds the messaging, auth and database libraries once', () => {
@@ -121,9 +122,74 @@ describe('background runtime Firebase inbox', () => {
     expect(service).toContain('      syncSocketConnection()\n      syncFirebaseRealtime()');
   });
 
+  it('keeps the QA logcat hooks off unless the emulator build asks for them', () => {
+    expect(qaHookValues({})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'false'});
+    expect(qaHookValues({BACKGROUND_RUNTIME_QA_HOOKS: '1'})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'false'});
+    expect(qaHookValues({BACKGROUND_RUNTIME_QA_HOOKS: 'true'})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'true'});
+    expect(service).toContain('private const val QA_HOOKS = "__BACKGROUND_RUNTIME_QA_HOOKS__"');
+    expect(service).toContain('if (QA_HOOKS == "true") logQaHooks(registrations)');
+    // A fresh emulator answers AUTHENTICATION_FAILED before the Play services check-in: the hook retries.
+    expect(service).toContain('Tasks.await(FirebaseMessaging.getInstance().token)');
+    expect(service).toContain('"fcm-token attempt $attempt/$QA_FCM_TOKEN_ATTEMPTS failed: $reason"');
+  });
+
+  it('logs the runtime mode and the print wake-up without tokens or payloads', () => {
+    expect(service).toContain('      updateServiceNotification(nextActiveRegistrations.size)\n      logRuntimeSummary(nextActiveRegistrations.values)');
+    expect(service).toContain('"firebaseOnly=$firebaseOnly printCapable=$printCapable"');
+    expect(service).toContain('"print wake: spools fetched (open=$openSpools)"');
+    // app-ia#5 QA: "cannot print" and "fetch failed" are separate lines, and a fetch with no answer is a failure.
+    expect(service).toContain('"print wake: registration not print-capable (${registration.printCapabilityGaps()})"');
+    expect(service).toContain('"print wake: spool fetch failed (${error.javaClass.simpleName})"');
+    expect(service).not.toContain('not print-capable or spool fetch failed');
+    expect(service).toContain('check(deviceIds.isEmpty() || answered > 0) { "no spool request answered" }');
+    const gaps = service.slice(service.indexOf('fun printCapabilityGaps'), service.indexOf('fun connectionSignature'));
+    expect(gaps).toContain('"spoolDeviceIds=0".takeIf { spoolDeviceIds.isEmpty() }');
+    expect(gaps).not.toContain('$token');
+    expect(service).toContain('private suspend fun pollRegistrationSpools(registration: RuntimeRegistration): Int {');
+    expect(wake).toContain('"print-spool message received: starting the background runtime"');
+    expect(realtime).toContain('Log.i(LOG_TAG, "inbox listener attached")');
+    const summary = service.slice(service.indexOf('private fun logRuntimeSummary'), service.indexOf('private fun logQaHooks'));
+    expect(summary).not.toContain('token');
+  });
+
   it('degrades with a log instead of crashing when Firebase is not available', () => {
     expect(realtime).toContain('Firebase realtime disabled');
     expect(realtime).toContain('Firebase realtime session failed');
     expect(service).toContain('runCatching { firebaseRealtime.sync(owner) }');
+  });
+});
+
+// app-ia#5, CTO decision (option A): an app-ia registration (deviceType=IA) cannot print, so the emulator
+// print-wake check is "skipped" once the FCM wake-up is proven, never "passed"; other device types must fetch.
+describe('emulator print-wake outcome (scripts/android-emulator/print_wake.py)', () => {
+  const path = require('path');
+  const {spawnSync} = require('child_process');
+  const script = path.resolve(__dirname, '../../../scripts/android-emulator/print_wake.py');
+  const outcomes = cases => {
+    const run = spawnSync('python3', ['-I', script], {input: JSON.stringify(cases), encoding: 'utf8'});
+    expect(run.stderr).toBe('');
+    return JSON.parse(run.stdout).map(([ok]) => ok);
+  };
+  const iaGaps = 'registration not print-capable (printEnabled=false spoolDeviceIds=0 managedPrinters=0 deviceType=IA)';
+
+  it('skips, never passes, an IA registration once the wake-up is proven', () => {
+    expect(outcomes([[true, iaGaps]])).toEqual([null]);
+  });
+
+  it('still fails an IA registration when the FCM message did not wake the runtime', () => {
+    expect(outcomes([[false, iaGaps], [false, null]])).toEqual([false, false]);
+  });
+
+  it('passes only on a real fetch of the open QA spool', () => {
+    expect(outcomes([[true, 'spools fetched (open=1)'], [true, 'spools fetched (open=0)'], [true, null]]))
+      .toEqual([true, false, false]);
+  });
+
+  it('fails a failed fetch and a non-IA registration that cannot print', () => {
+    expect(outcomes([
+      [true, 'spool fetch failed (IllegalStateException)'],
+      [true, 'registration not print-capable (spoolDeviceIds=0 deviceType=PDV)'],
+      [true, 'registration not print-capable (spoolDeviceIds=0 deviceType=IAX)'],
+    ])).toEqual([false, false, false]);
   });
 });

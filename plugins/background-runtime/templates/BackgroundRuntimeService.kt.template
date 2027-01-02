@@ -13,8 +13,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.util.Base64
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +67,15 @@ private const val REGISTRATION_TTL_MS = 7L * 24L * 60L * 60L * 1000L
 private const val DEFAULT_ALERT_SOUND_RESOURCE_NAME = "caixa"
 private const val JSON_MIME_TYPE = "application/ld+json"
 private const val FRONTEND_DEBUG_LOG_PATH = "logs/frontend-debug"
+// Logcat evidence of the runtime (app-ia#5): counts and states only, never tokens or payloads.
+private const val LOG_TAG = "BackgroundRuntime"
+// "true" only in the emulator QA build (BACKGROUND_RUNTIME_QA_HOOKS=true at prebuild, app-ia#5): logs the
+// device id and the FCM token the emulator workflow needs to inject a Firebase inbox item and a print-spool
+// message. Store and release builds get "false".
+private const val QA_HOOKS = "__BACKGROUND_RUNTIME_QA_HOOKS__"
+private const val QA_LOG_TAG = "BackgroundRuntimeQA"
+private const val QA_FCM_TOKEN_ATTEMPTS = 12
+private const val QA_FCM_TOKEN_RETRY_MS = 20_000L
 private val EMPTY_REQUEST_BODY = ByteArray(0).toRequestBody(null, 0, 0)
 private val BASE64_REGEX =
   Regex("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
@@ -446,6 +459,20 @@ internal data class RuntimeRegistration(
       spoolDeviceIds.isNotEmpty() &&
       managedPrinters.isNotEmpty() &&
       !isExpired()
+  }
+
+  // Why isPrintCapable() is false, for the print wake-up log. Counts and flags only, never tokens.
+  fun printCapabilityGaps(): String {
+    return listOfNotNull(
+      "backgroundEnabled=false".takeIf { !backgroundEnabled },
+      "printEnabled=false".takeIf { !printEnabled },
+      "apiBaseUrl=empty".takeIf { apiBaseUrl.isEmpty() },
+      "token=empty".takeIf { token.isEmpty() },
+      "deviceId=empty".takeIf { deviceId.isEmpty() },
+      "spoolDeviceIds=0".takeIf { spoolDeviceIds.isEmpty() },
+      "managedPrinters=0".takeIf { managedPrinters.isEmpty() },
+      "expired".takeIf { isExpired() },
+    ).plus("deviceType=${deviceType.ifEmpty { "empty" }}").joinToString(" ")
   }
 
   fun connectionSignature(): String {
@@ -907,8 +934,21 @@ class BackgroundRuntimeService : Service() {
       refreshRuntime()
       // Firebase wake-up (print-spool): fetch the print queue now, not at the next poll.
       if (pollSpoolsNow) {
-        activeRegistrations.values.forEach { registration ->
+        val registrations = activeRegistrations.values.toList()
+        Log.i(
+          LOG_TAG,
+          "print wake: polling spools now (registrations=${registrations.size}, " +
+            "printCapable=${registrations.count { it.isPrintCapable() }})",
+        )
+        // One line per cause: QA evidence must tell "cannot print" from "fetch failed" (app-ia#5).
+        registrations.forEach { registration ->
+          if (!registration.isPrintCapable()) {
+            Log.i(LOG_TAG, "print wake: registration not print-capable (${registration.printCapabilityGaps()})")
+            return@forEach
+          }
           runCatching { pollRegistrationSpools(registration) }
+            .onSuccess { openSpools -> Log.i(LOG_TAG, "print wake: spools fetched (open=$openSpools)") }
+            .onFailure { error -> Log.w(LOG_TAG, "print wake: spool fetch failed (${error.javaClass.simpleName})") }
         }
       }
     }
@@ -1032,6 +1072,7 @@ class BackgroundRuntimeService : Service() {
       syncFirebaseRealtime()
       syncSpoolPolling()
       updateServiceNotification(nextActiveRegistrations.size)
+      logRuntimeSummary(nextActiveRegistrations.values)
 
       selectSocketOwnerRegistration()?.let { socketOwner ->
         logRuntimeDebugAsync(
@@ -1044,6 +1085,57 @@ class BackgroundRuntimeService : Service() {
           ),
           entityClass = "BackgroundRuntime",
         )
+      }
+    }
+  }
+
+  @Volatile
+  private var lastRuntimeSummary = ""
+
+  @Volatile
+  private var lastQaSignature = ""
+
+  // One line per change: tells in logcat whether each registration runs on the websocket or
+  // Firebase-only (no socketUrl), with no token or payload.
+  private fun logRuntimeSummary(registrations: Collection<RuntimeRegistration>) {
+    val socket = registrations.count { it.isSocketCapable() }
+    val firebaseOnly = registrations.count { it.isRealtimeCapable() && !it.isSocketCapable() }
+    val printCapable = registrations.count { it.isPrintCapable() }
+    val summary = "runtime synced: registrations=${registrations.size} socket=$socket " +
+      "firebaseOnly=$firebaseOnly printCapable=$printCapable"
+    if (summary != lastRuntimeSummary) {
+      lastRuntimeSummary = summary
+      Log.i(LOG_TAG, summary)
+    }
+    if (QA_HOOKS == "true") logQaHooks(registrations)
+  }
+
+  private fun logQaHooks(registrations: Collection<RuntimeRegistration>) {
+    val signature = registrations.joinToString("|") { "${it.registrationId}:${it.deviceId}" }
+    if (signature == lastQaSignature) return
+    lastQaSignature = signature
+    registrations.forEach { registration ->
+      val socketState = if (registration.socketUrl.isEmpty()) "empty" else "set"
+      Log.i(QA_LOG_TAG, "registration device=${registration.deviceId} socketUrl=$socketState")
+    }
+    // This process (:backgroundRuntime) does not run FirebaseInitProvider: start the default app here.
+    // A fresh emulator answers AUTHENTICATION_FAILED until Play services finishes its device check-in and
+    // FirebaseMessaging does not retry that on its own: ask again for a few minutes (QA build only).
+    serviceScope.launch {
+      for (attempt in 1..QA_FCM_TOKEN_ATTEMPTS) {
+        val result = runCatching {
+          if (FirebaseApp.getApps(applicationContext).isEmpty()) FirebaseApp.initializeApp(applicationContext)
+          Tasks.await(FirebaseMessaging.getInstance().token)
+        }
+        val token = result.getOrNull()
+        if (!token.isNullOrEmpty()) {
+          Log.i(QA_LOG_TAG, "fcm-token $token")
+          return@launch
+        }
+        val error = result.exceptionOrNull()
+        val reason = (error?.cause ?: error)?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "empty token"
+        Log.w(QA_LOG_TAG, "fcm-token attempt $attempt/$QA_FCM_TOKEN_ATTEMPTS failed: $reason")
+        delay(QA_FCM_TOKEN_RETRY_MS)
       }
     }
   }
@@ -2028,9 +2120,10 @@ class BackgroundRuntimeService : Service() {
     }
   }
 
-  private suspend fun pollRegistrationSpools(registration: RuntimeRegistration) {
+  // Open spools found for the registration; -1 when it cannot print (logged by the print wake-up).
+  private suspend fun pollRegistrationSpools(registration: RuntimeRegistration): Int {
     if (!registration.isPrintCapable()) {
-      return
+      return -1
     }
 
     val openSpools = loadOpenSpools(registration)
@@ -2065,14 +2158,18 @@ class BackgroundRuntimeService : Service() {
 
       failedSpoolAttempts.remove(failureKey)
     }
+
+    return openSpools.size
   }
 
   private suspend fun loadOpenSpools(
     registration: RuntimeRegistration,
   ): List<JSONObject> {
     val spools = linkedMapOf<String, JSONObject>()
+    val deviceIds = registration.spoolDeviceIds.distinct()
+    var answered = 0
 
-    registration.spoolDeviceIds.distinct().forEach { deviceId ->
+    deviceIds.forEach { deviceId ->
       val responseBody = executeRequest(
         registration = registration,
         path = "spools",
@@ -2081,6 +2178,7 @@ class BackgroundRuntimeService : Service() {
           "status.realStatus" to "open",
         ),
       ) ?: return@forEach
+      answered++
 
       extractCollectionItems(responseBody).forEach { item ->
         val spoolId = resolveSpoolId(item)
@@ -2090,6 +2188,8 @@ class BackgroundRuntimeService : Service() {
       }
     }
 
+    // No answer at all is a failed fetch, not an empty queue (the print wake-up logs it as such).
+    check(deviceIds.isEmpty() || answered > 0) { "no spool request answered" }
     return spools.values.toList()
   }
 
