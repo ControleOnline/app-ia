@@ -70,8 +70,14 @@ const firebaseMessagingValues = (env = process.env) => {
   };
 };
 
+// Emulator QA build only (app-ia#5): "true" turns on the BackgroundRuntimeQA logcat lines (device id and
+// FCM token for the emulator workflow). Anything else, including unset, keeps them off.
+const qaHookValues = (env = process.env) => ({
+  __BACKGROUND_RUNTIME_QA_HOOKS__: env.BACKGROUND_RUNTIME_QA_HOOKS === 'true' ? 'true' : 'false',
+});
+
 const readTemplate = (templateName, packageName) =>
-  Object.entries(firebaseMessagingValues()).reduce(
+  Object.entries({...firebaseMessagingValues(), ...qaHookValues()}).reduce(
     (contents, [placeholder, value]) => contents.split(placeholder).join(value),
     fs
       .readFileSync(path.join(TEMPLATE_DIR, templateName), 'utf8')
@@ -293,4 +299,5 @@ module.exports.__private__ = {
   ensurePrintWakeService,
   ensureService,
   firebaseMessagingValues,
+  qaHookValues,
 };

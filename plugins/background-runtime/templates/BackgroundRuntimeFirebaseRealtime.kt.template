@@ -169,6 +169,7 @@ internal class BackgroundRuntimeFirebaseRealtime(
         val session = fetchSession(registration)
         if (session == null) {
           // Disabled for this device (or unknown): websocket only until the runtime restarts it.
+          Log.i(LOG_TAG, "Firebase realtime off for this device: the API answered disabled or not found")
           synchronized(this@BackgroundRuntimeFirebaseRealtime) { if (current == generation) detach() }
           return
         }
@@ -261,6 +262,7 @@ internal class BackgroundRuntimeFirebaseRealtime(
       listeningTo = target
       reference.addChildEventListener(children)
       isListening = true
+      Log.i(LOG_TAG, "inbox listener attached")
     }
   }
 

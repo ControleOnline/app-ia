@@ -1,0 +1,226 @@
+# Android emulator captures for QA evidence in app-ia (app-ia#5), adapted from app-community#2347.
+# app-ia ships web only, so this is the only place its native Android runtime is built and run.
+# The QA host has no /dev/kvm nor Android SDK; GitHub's ubuntu-latest runners do.
+# Dispatch: gh workflow run android-emulator-screens.yml -R ControleOnline/app-ia --ref master -f ref=dev
+# Download: gh run download <run_id> -R ControleOnline/app-ia -n android-screens-<run_id>
+# Usage and scenarios: https://github.com/ControleOnline/app-ia/wiki/Android-Emulator-Screens
+name: Android Emulator Screens
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or SHA to build (dev = the integration branch with the merged tasks)
+        type: string
+        default: dev
+      scenario:
+        description: "background-runtime | screen:home | tabs:<label>|<label>"
+        type: string
+        default: background-runtime
+      api_environment:
+        description: "API the app talks to (never production). ia-dev needs the IA_DEV_* repository variables."
+        type: choice
+        default: staging
+        options:
+          - staging
+          - dev
+          - ia-dev
+      socket:
+        description: "firebase-only builds with no socketUrl (app-ia#2); websocket uses the API's wss endpoint"
+        type: choice
+        default: firebase-only
+        options:
+          - firebase-only
+          - websocket
+      apk_run_id:
+        description: Reuse the android-emulator-apk artifact of this run instead of building (optional)
+        type: string
+        default: ""
+      api_level:
+        description: Android version of the emulator (API level)
+        type: choice
+        default: "34"
+        options:
+          - "34"
+          - "36"
+  # Self-check when the workflow, its scripts or the native runtime change on a task branch:
+  # builds that branch's commit with the other defaults above.
+  push:
+    branches:
+      - task-*
+    paths:
+      - .github/workflows/android-emulator-screens.yml
+      - scripts/android-emulator/**
+      - plugins/background-runtime/**
+      - withBackgroundRuntime.js
+permissions:
+  contents: read
+  actions: read
+env:
+  # Public identifiers of the Firebase project controleonline-messaging (app-community#2393): the runtime's
+  # Firebase inbox listener is compiled in only when they are set.
+  EXPO_PUBLIC_FIREBASE_MESSAGING_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_API_KEY }}
+  EXPO_PUBLIC_FIREBASE_MESSAGING_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_APP_ID }}
+  EXPO_PUBLIC_FIREBASE_MESSAGING_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_PROJECT_ID }}
+  EXPO_PUBLIC_FIREBASE_MESSAGING_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_MESSAGING_AUTH_DOMAIN }}
+jobs:
+  screens:
+    name: Android emulator (${{ inputs.scenario || 'background-runtime' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TARGET_REF: ${{ inputs.ref || github.sha }}
+      SCENARIO: ${{ inputs.scenario || 'background-runtime' }}
+      API_ENVIRONMENT: ${{ inputs.api_environment || 'staging' }}
+      SOCKET_MODE: ${{ inputs.socket || 'firebase-only' }}
+      APK_RUN_ID: ${{ inputs.apk_run_id || '' }}
+      IA_DEV_API_ENTRYPOINT: ${{ vars.IA_DEV_API_ENTRYPOINT }}
+      IA_DEV_SOCKET: ${{ vars.IA_DEV_SOCKET }}
+      IA_DEV_APP_DOMAIN: ${{ vars.IA_DEV_APP_DOMAIN }}
+    steps:
+      - name: Checkout app (${{ env.TARGET_REF }})
+        if: env.APK_RUN_ID == ''
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TARGET_REF }}
+      # The capture scripts always come from this workflow's commit, whatever ref the app is built from.
+      - name: Checkout capture scripts
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: .emulator-tools
+          sparse-checkout: scripts/android-emulator
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve API and scenario
+        id: cfg
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The test user lives in staging/dev; production is never a target here.
+          case "$API_ENVIRONMENT" in
+            staging) API=https://s.controleonline.com; WEB=https://staging.controleonline.com; SOCK=wss://s.controleonline.com ;;
+            dev) API=https://d.controleonline.com; WEB=https://dev.controleonline.com; SOCK=wss://d.controleonline.com ;;
+            ia-dev)
+              API="$IA_DEV_API_ENTRYPOINT"; WEB="$IA_DEV_APP_DOMAIN"; SOCK="$IA_DEV_SOCKET"
+              [ -n "$API" ] && [ -n "$WEB" ] || { echo "::error::IA_DEV_API_ENTRYPOINT / IA_DEV_APP_DOMAIN are not set (api-ia dev is not provisioned)"; exit 1; }
+              ;;
+            *) echo "::error::api_environment must be staging, dev or ia-dev"; exit 1 ;;
+          esac
+          case "$SCENARIO" in
+            background-runtime|screen:home|tabs:*) ;;
+            *) echo "::error::Unknown scenario '$SCENARIO' (background-runtime | screen:home | tabs:<label>|<label>)"; exit 1 ;;
+          esac
+          # A single space, not an empty string: an empty input would fall back to the action's production
+          # socket default. The app trims it, so the registration gets no socketUrl (Firebase-only).
+          [ "$SOCKET_MODE" = websocket ] || SOCK=' '
+          {
+            echo "api=$API"
+            echo "web=$WEB"
+            echo "socket=$SOCK"
+          } >> "$GITHUB_OUTPUT"
+          echo "SCREENS_DIR=$RUNNER_TEMP/android-screens" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/android-screens"
+          echo "SHA=$(git rev-parse HEAD 2>/dev/null || echo "$TARGET_REF")" >> "$GITHUB_ENV"
+
+      # Same composite action as the app-community native builds (template debug signing, no publication).
+      # app-ia has no Android identity of its own: app.config.js falls back to MANAGER (com.controleonline.manager),
+      # which is also the package the google-services.json secret covers. The web domain of the chosen API is the
+      # tenant (App-Domain) the test user belongs to.
+      - name: Build APK
+        if: env.APK_RUN_ID == ''
+        uses: ./.github/actions/android-build
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          # Turns on the BackgroundRuntimeQA logcat lines (device id, FCM token) in this throwaway build only.
+          BACKGROUND_RUNTIME_QA_HOOKS: "true"
+        with:
+          app_type: MANAGER
+          display_name: IA
+          domain: ${{ steps.cfg.outputs.web }}
+          manager_app: ${{ steps.cfg.outputs.web }}
+          api_entrypoint: ${{ steps.cfg.outputs.api }}
+          socket: ${{ steps.cfg.outputs.socket }}
+          build_aab: "false"
+          build_apk: "true"
+          publish_play: "false"
+          publish_github: "false"
+          sign_release: "false"
+
+      - name: Keep APK and free disk for the emulator
+        if: env.APK_RUN_ID == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -n1)
+          [ -n "$APK" ] || { echo "::error::No APK built"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp "$APK" "$RUNNER_TEMP/apk/app-release.apk"
+          rm -rf node_modules android ~/.gradle/caches || true
+          df -h "$RUNNER_TEMP" | tail -n1
+
+      - name: Upload APK (reusable with apk_run_id)
+        if: env.APK_RUN_ID == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-apk
+          path: ${{ runner.temp }}/apk/app-release.apk
+          retention-days: 7
+
+      - name: Download APK of run ${{ env.APK_RUN_ID }}
+        if: env.APK_RUN_ID != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: android-emulator-apk
+          run-id: ${{ env.APK_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/apk
+
+      - name: Enable KVM
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      # uiautomator2 dumps the UI while React Native keeps animating (`uiautomator dump` needs an idle UI).
+      - name: Python helpers (UI dumps)
+        run: python3 -m pip install --quiet --user uiautomator2
+
+      - name: Emulator captures (x86_64)
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK_PATH: ${{ runner.temp }}/apk/app-release.apk
+          APP_API: ${{ steps.cfg.outputs.api }}
+          APP_WEB: ${{ steps.cfg.outputs.web }}
+          API_LEVEL: ${{ inputs.api_level || '34' }}
+          # Test user of the screen smokes (staging/dev). Masked by Actions; the scripts never print it.
+          SMOKE_ADMIN_USERNAME: ${{ secrets.SMOKE_ADMIN_USERNAME }}
+          SMOKE_ADMIN_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
+          # Dedicated sender (Firebase Cloud Messaging only) for the print-spool message to the emulator.
+          FCM_QA_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_QA_SERVICE_ACCOUNT_JSON }}
+        with:
+          api-level: ${{ inputs.api_level || '34' }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disk-size: 4096M
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          disable-animations: true
+          script: python3 .emulator-tools/scripts/android-emulator/capture.py
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          [ -f "$SCREENS_DIR/summary.md" ] && cat "$SCREENS_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screens-${{ github.run_id }}
+          path: ${{ env.SCREENS_DIR }}
+          retention-days: 14
+          if-no-files-found: warn

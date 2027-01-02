@@ -59,6 +59,7 @@ describe('background runtime Firebase inbox', () => {
     ensureFirebaseMessagingDependency,
     ensurePrintWakeService,
     firebaseMessagingValues,
+    qaHookValues,
   } = withBackgroundRuntime.__private__;
 
   it('adds the messaging, auth and database libraries once', () => {
@@ -119,6 +120,25 @@ describe('background runtime Firebase inbox', () => {
     expect(sync).toContain('selectRealtimeOwnerRegistrationCandidate(activeRegistrations.values)');
     expect(sync).toContain('firebaseRealtime.stop()');
     expect(service).toContain('      syncSocketConnection()\n      syncFirebaseRealtime()');
+  });
+
+  it('keeps the QA logcat hooks off unless the emulator build asks for them', () => {
+    expect(qaHookValues({})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'false'});
+    expect(qaHookValues({BACKGROUND_RUNTIME_QA_HOOKS: '1'})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'false'});
+    expect(qaHookValues({BACKGROUND_RUNTIME_QA_HOOKS: 'true'})).toEqual({__BACKGROUND_RUNTIME_QA_HOOKS__: 'true'});
+    expect(service).toContain('private const val QA_HOOKS = "__BACKGROUND_RUNTIME_QA_HOOKS__"');
+    expect(service).toContain('if (QA_HOOKS == "true") logQaHooks(registrations)');
+  });
+
+  it('logs the runtime mode and the print wake-up without tokens or payloads', () => {
+    expect(service).toContain('      updateServiceNotification(nextActiveRegistrations.size)\n      logRuntimeSummary(nextActiveRegistrations.values)');
+    expect(service).toContain('"firebaseOnly=$firebaseOnly printCapable=$printCapable"');
+    expect(service).toContain('"print wake: spools fetched (open=$openSpools)"');
+    expect(service).toContain('private suspend fun pollRegistrationSpools(registration: RuntimeRegistration): Int {');
+    expect(wake).toContain('"print-spool message received: starting the background runtime"');
+    expect(realtime).toContain('Log.i(LOG_TAG, "inbox listener attached")');
+    const summary = service.slice(service.indexOf('private fun logRuntimeSummary'), service.indexOf('private fun logQaHooks'));
+    expect(summary).not.toContain('token');
   });
 
   it('degrades with a log instead of crashing when Firebase is not available', () => {

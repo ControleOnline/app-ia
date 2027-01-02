@@ -1,5 +1,6 @@
 package __PACKAGE__.background
 
+import android.util.Log
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 
@@ -12,6 +13,8 @@ import expo.modules.notifications.service.ExpoFirebaseMessagingService
 class BackgroundRuntimePrintWakeService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     if (remoteMessage.data["type"] == PRINT_SPOOL_TYPE) {
+      // Logcat evidence of the wake-up (app-ia#5); the data fields are not logged.
+      Log.i(LOG_TAG, "print-spool message received: starting the background runtime")
       BackgroundRuntimeService.start(applicationContext, pollSpoolsNow = true)
       return
     }
@@ -20,5 +23,6 @@ class BackgroundRuntimePrintWakeService : ExpoFirebaseMessagingService() {
 
   companion object {
     const val PRINT_SPOOL_TYPE = "print-spool"
+    private const val LOG_TAG = "BackgroundRuntime"
   }
 }
