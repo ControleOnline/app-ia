@@ -4,8 +4,10 @@ Proves three things from logcat, with screenshots:
   1. registration  the native background runtime starts and its registration has no socketUrl
                    ("runtime synced: ... socket=0 firebaseOnly=N").
   2. inbox         an item written to the device's Firebase Realtime inbox reaches the listener
-                   ("inbox listener attached", then "inbox item handled"). The item is written here through the
-                   same API session the device uses (GET /realtime/firebase + Firebase custom token).
+                   ("inbox listener attached", then "inbox item handled"). The item is published by the API
+                   itself: POST /print/raw to the emulator (configured as a PRINT device of the test company) makes
+                   the server push a "print" event, which it mirrors into the inbox. The device session can only
+                   read its inbox (the database rules deny client writes), so the script cannot write it directly.
   3. print-wake    with the app in the background, an FCM data message {type: print-spool} wakes the runtime and it
                    polls the spools ("print-spool message received", "print wake: ...").
 
@@ -29,10 +31,10 @@ from app import launch_app, login
 
 API = os.environ.get('APP_API', '').rstrip('/')
 APP_DOMAIN = re.sub(r'^https?://', '', os.environ.get('APP_WEB', '')).split('/')[0]
-FIREBASE_WEB_API_KEY = os.environ.get('EXPO_PUBLIC_FIREBASE_MESSAGING_API_KEY', '')
 FCM_ACCOUNT = os.environ.get('FCM_QA_SERVICE_ACCOUNT_JSON', '')
-# Device type for the config the inbox check creates (any type makes the device visible to its company).
-QA_DEVICE_TYPE = os.environ.get('QA_DEVICE_TYPE', 'DISPLAY')
+# Device type for the config the inbox check creates. PRINT: POST /print/raw only accepts a printer of the company,
+# and it also makes the registration print-capable for the print-wake check.
+QA_DEVICE_TYPE = os.environ.get('QA_DEVICE_TYPE', 'PRINT')
 RUNTIME_TAGS = r'BackgroundRuntime(?:Firebase|QA)?\b|FirebaseMessaging|AndroidRuntime'
 
 checks = []
@@ -109,31 +111,33 @@ def ensure_device_config(device):
 
 
 def inject_inbox_item(device):
-    """Writes one fresh item to the device inbox, as the API does for every event."""
-    if not FIREBASE_WEB_API_KEY:
-        return None, 'EXPO_PUBLIC_FIREBASE_MESSAGING_API_KEY is not set in this repository'
-    headers = {'API-TOKEN': api_key(), 'DEVICE': device, 'App-Domain': APP_DOMAIN}
+    """Makes the API publish one real event to the device inbox: a raw print job for the emulator (the server pushes
+    {"action": "print"} and mirrors it into the Realtime Database). The spool is closed by remove_device_config()."""
+    key, company = api_session()
+    headers = {'API-TOKEN': key, 'DEVICE': device, 'App-Domain': APP_DOMAIN}
     status, session = http(f'{API}/realtime/firebase?{urllib.parse.urlencode({"device": device})}', headers=headers)
     if status != 200 or not isinstance(session, dict):
         return False, f'GET /realtime/firebase answered HTTP {status}: {session}'
     if not session.get('enabled'):
         return False, ('GET /realtime/firebase answered enabled=false: this API has no FIREBASE_MESSAGING_* '
                        'configured or the company turned realtime-firebase off')
-    status, auth = http('https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key='
-                        + FIREBASE_WEB_API_KEY, {'token': secret(session['customToken']), 'returnSecureToken': True})
-    if status != 200:
-        return False, f'Firebase custom token sign-in answered HTTP {status}'
-    id_token = secret(auth['idToken'])
-    url = f"{session['databaseUrl'].rstrip('/')}/{session['path'].strip('/')}.json?auth={id_token}"
-    payload = json.dumps({'type': 'qa-emulator-probe', 'run': os.environ.get('GITHUB_RUN_ID', '')})
-    status, written = http(url, {'createdAt': {'.sv': 'timestamp'}, 'payload': payload}, method='POST')
-    if status != 200:
-        return False, f'inbox write answered HTTP {status}: {written}'
-    return True, 'inbox item written through the device session'
+    secret(session.get('customToken', ''))
+    content = base64.b64encode(f'QA emulator probe {os.environ.get("GITHUB_RUN_ID", "")}\n'.encode()).decode()
+    status, spool = http(f'{API}/print/raw', {'device': device, 'people': f'/people/{company}', 'content': content,
+                                              'type': QA_DEVICE_TYPE}, headers)
+    if status != 200 or not isinstance(spool, dict) or not spool.get('id'):
+        return False, f'POST /print/raw answered HTTP {status}: {spool}'
+    state['qa_spool'] = (spool['id'], headers)
+    return True, f'API published a print event to the inbox (spool {spool["id"]})'
 
 
 def remove_device_config():
-    """Deletes the config ensure_device_config created, so staging does not collect one per emulator run."""
+    """Closes the QA spool and deletes the config ensure_device_config created, so staging does not collect one per
+    emulator run."""
+    spool_id, spool_headers = state.pop('qa_spool', (None, None))
+    if spool_id:
+        status, _ = http(f'{API}/print/{spool_id}/done', {}, spool_headers, method='PUT')
+        log(f'QA spool {spool_id} closed (HTTP {status})')
     config_id, headers = state.pop('qa_device_config', (None, None))
     if not config_id:
         return
@@ -189,6 +193,14 @@ def notification_shade(name, note):
 
 
 def scenario_background_runtime():
+    # The QA device config stays through the print-wake check (print-capable registration) and is always removed.
+    try:
+        background_runtime_checks()
+    finally:
+        remove_device_config()
+
+
+def background_runtime_checks():
     login()
     launch_app()
     sleep(8)
@@ -229,7 +241,6 @@ def scenario_background_runtime():
         handled = wait_log(r'BackgroundRuntimeFirebase\s*\(\s*\d+\): inbox item handled', 60) if written else None
         check('inbox', bool(handled) if written else written,
               f'{config_detail}; listener: {listener}; {detail}' + ('; "inbox item handled" logged' if handled else ''))
-    remove_device_config()
 
     # 3. FCM print-spool wake-up with the app in the background
     token_match = wait_log(r'BackgroundRuntimeQA\s*\(\s*\d+\): fcm-token (\S+)', 270)
