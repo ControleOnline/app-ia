@@ -1,6 +1,8 @@
 """App install, launch and login with the screen-smoke test user (app-community#2347)."""
+import glob
 import os
 import re
+import subprocess
 
 from device import (OUT, APK, USER, PASSWORD, SECRETS, state, dumper, log, redact, adb, shell, sleep, dump,
                     label, find, find_text, center, tap, type_text, wait_for, screenshot, write_text)
@@ -10,22 +12,53 @@ def packages():
     return {line.split(':', 1)[1].strip() for line in shell('pm list packages -3').splitlines() if ':' in line}
 
 
+def apk_package():
+    """Package name read from the APK itself (aapt2 from the SDK build-tools), or None."""
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or ''
+    tools = sorted(glob.glob(os.path.join(sdk, 'build-tools', '*', 'aapt2')))
+    if not tools:
+        return None
+    try:
+        result = subprocess.run([tools[-1], 'dump', 'packagename', APK], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name = result.stdout.strip().splitlines()[-1].strip() if result.returncode == 0 and result.stdout.strip() else ''
+    return name or None
+
+
+def installed(expected, before):
+    """The installed package: the APK's own name when `pm path` sees it, else a new `pm list` entry."""
+    if expected and shell(f'pm path {expected}', check=False).strip().startswith('package:'):
+        return expected
+    added = sorted(packages() - before)
+    return added[0] if added else None
+
+
 def install():
     if not APK or not os.path.isfile(APK):
         raise RuntimeError(f'APK not found: {APK}')
+    expected = apk_package()
     before = packages()
-    adb('install', '-r', '-g', APK, timeout=600)
-    # Right after a cold boot the package list can lag behind a successful
-    # install (run 53315604899), so poll before declaring it missing.
-    added = []
-    for _ in range(15):
-        added = sorted(packages() - before)
-        if added:
+    output = ''
+    package = None
+    # Right after a cold boot `pm` can lag behind (or drop) a successful install
+    # (runs 53315604899 and 53320809815), so poll and reinstall once before failing.
+    for attempt in range(2):
+        output = adb('install', '-r', '-g', APK, timeout=600)
+        for _ in range(15):
+            package = installed(expected, before)
+            if package:
+                break
+            sleep(2)
+        if package:
             break
-        sleep(2)
-    if not added:
-        raise RuntimeError('APK installed but no new package showed up')
-    state['package'] = added[0]
+        log(f'install attempt {attempt + 1}: package not visible yet (apk package: {expected or "unknown"})')
+    if not package:
+        listed = len(packages())
+        tail = ' | '.join(output.strip().splitlines()[-3:])
+        raise RuntimeError(f'APK installed but no new package showed up (apk package: {expected or "unknown"}, '
+                           f'third-party packages listed: {listed}, adb install: {tail[:200]})')
+    state['package'] = package
     log(f'installed {state["package"]}')
 
 
