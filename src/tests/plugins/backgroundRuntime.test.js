@@ -158,3 +158,38 @@ describe('background runtime Firebase inbox', () => {
     expect(service).toContain('runCatching { firebaseRealtime.sync(owner) }');
   });
 });
+
+// app-ia#5, CTO decision (option A): an app-ia registration (deviceType=IA) cannot print, so the emulator
+// print-wake check is "skipped" once the FCM wake-up is proven, never "passed"; other device types must fetch.
+describe('emulator print-wake outcome (scripts/android-emulator/print_wake.py)', () => {
+  const path = require('path');
+  const {spawnSync} = require('child_process');
+  const script = path.resolve(__dirname, '../../../scripts/android-emulator/print_wake.py');
+  const outcomes = cases => {
+    const run = spawnSync('python3', ['-I', script], {input: JSON.stringify(cases), encoding: 'utf8'});
+    expect(run.stderr).toBe('');
+    return JSON.parse(run.stdout).map(([ok]) => ok);
+  };
+  const iaGaps = 'registration not print-capable (printEnabled=false spoolDeviceIds=0 managedPrinters=0 deviceType=IA)';
+
+  it('skips, never passes, an IA registration once the wake-up is proven', () => {
+    expect(outcomes([[true, iaGaps]])).toEqual([null]);
+  });
+
+  it('still fails an IA registration when the FCM message did not wake the runtime', () => {
+    expect(outcomes([[false, iaGaps], [false, null]])).toEqual([false, false]);
+  });
+
+  it('passes only on a real fetch of the open QA spool', () => {
+    expect(outcomes([[true, 'spools fetched (open=1)'], [true, 'spools fetched (open=0)'], [true, null]]))
+      .toEqual([true, false, false]);
+  });
+
+  it('fails a failed fetch and a non-IA registration that cannot print', () => {
+    expect(outcomes([
+      [true, 'spool fetch failed (IllegalStateException)'],
+      [true, 'registration not print-capable (spoolDeviceIds=0 deviceType=PDV)'],
+      [true, 'registration not print-capable (spoolDeviceIds=0 deviceType=IAX)'],
+    ])).toEqual([false, false, false]);
+  });
+});

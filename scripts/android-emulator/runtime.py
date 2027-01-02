@@ -10,7 +10,8 @@ Proves three things from logcat, with screenshots:
                    read its inbox (the database rules deny client writes), so the script cannot write it directly.
   3. print-wake    with the app in the background, an FCM data message {type: print-spool} wakes the runtime and it
                    fetches the spools. Passes only on "print wake: spools fetched (open=N)" with N >= 1 (the
-                   QA spool is still open); "not print-capable" and "spool fetch failed" fail.
+                   QA spool is still open); "spool fetch failed" fails. A registration with deviceType=IA cannot
+                   print, so the check is "skipped" (never passed) once the wake-up is proven (print_wake.py).
 
 The BackgroundRuntimeQA lines (device id, FCM token) exist only in this QA build (BACKGROUND_RUNTIME_QA_HOOKS=true).
 Secrets rule: the API key, Firebase tokens and the FCM token are added to the redaction list as soon as they are
@@ -29,6 +30,7 @@ import urllib.request
 
 from device import OUT, USER, PASSWORD, SECRETS, state, log, shell, sleep, screenshot, write_text, home
 from app import launch_app, login
+from print_wake import WAKE_LINE, print_wake_outcome
 
 API = os.environ.get('APP_API', '').rstrip('/')
 APP_DOMAIN = re.sub(r'^https?://', '', os.environ.get('APP_WEB', '')).split('/')[0]
@@ -259,21 +261,22 @@ def background_runtime_checks():
         shell('logcat -c', check=False)
         sent, detail = send_print_spool(token, device)
         received = wait_log(r'BackgroundRuntime\s*\(\s*\d+\): print-spool message received', 90) if sent else None
-        woke = wait_log(r'BackgroundRuntime\s*\(\s*\d+\): print wake: (spools fetched \(open=(\d+)\)|registration '
-                        r'not print-capable[^\n]*|spool fetch failed[^\n]*)', 60) if received else None
-        # Passes only when the wake-up really fetched the queue and saw the QA spool, still open at this point
-        # (closed in remove_device_config). "not print-capable" and "fetch failed" fail (app-ia#5 QA).
-        fetched = bool(woke and woke.group(2) and int(woke.group(2)) >= 1)
-        check('print-wake', bool(received and fetched) if sent else sent,
+        woke = wait_log(WAKE_LINE, 60) if received else None
+        # Passes only when the wake-up fetched the queue and saw the QA spool, still open at this point (closed in
+        # remove_device_config). deviceType=IA: skipped, never passed (CTO decision on app-ia#5, print_wake.py).
+        ok, note = print_wake_outcome(bool(received), woke.group(1) if woke else None)
+        # A missing FCM secret is a failure, not a skip: only deviceType=IA may skip (app-ia#5).
+        check('print-wake', ok if sent else False,
               f'{detail}; received: {"yes" if received else "no"}; '
-              f'poll: {woke.group(1) if woke else "no print wake line"}'
-              + ('' if fetched or not woke else '; expected "spools fetched (open>=1)" with the QA spool open'))
+              f'poll: {woke.group(1) if woke else "no print wake line"}; {note}')
         notification_shade('03-after-print-wake', 'Notifications after the print-spool wake-up (app in background)')
 
     after = [line for line in logcat().splitlines() if re.search(RUNTIME_TAGS, line)]
     lines = before + ['--- logcat cleared before the print-spool message ---'] + after if token else before
     write_text('runtime-logcat.txt', '\n'.join(lines[-3000:]) + '\n')
     state['notes'].extend(f'Check **{name}**: {status} - {detail}' for name, status, detail in checks)
-    failed = [name for name, status, _ in checks if status != 'passed']
+    # A skipped check is reported as such (summary status and its own line) but does not fail the run.
+    state['skipped'] = [name for name, status, _ in checks if status == 'skipped']
+    failed = [name for name, status, _ in checks if status == 'failed']
     if failed:
         raise RuntimeError(f'background runtime checks not passed: {", ".join(failed)}')

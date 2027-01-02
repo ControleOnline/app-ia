@@ -115,7 +115,8 @@ def main():
             print(redact(crash[-4000:]), flush=True)
         summary('failed', message)
         sys.exit(1)
-    summary('passed')
+    skipped = state.get('skipped') or []
+    summary(f'passed with skipped checks: {", ".join(skipped)}' if skipped else 'passed')
     log(f'done: {len(state["shots"])} captures in {OUT}')
 
 
